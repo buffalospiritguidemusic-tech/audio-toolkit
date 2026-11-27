@@ -1,0 +1,34 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Environment variables & secrets (NEVER commit API keys)
+.env
+*.env.local
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Generated audio outputs, downloads, and cached models/voices
+output/
+models/openvino_cache/
+models/cloned_voices/*.npy
+models/cloned_voices/*.wav
+models/cloned_voices/*.json
+*.onnx
+*.bin
+*.safetensors
+
+# Gradio temporary files
+.gradio/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
