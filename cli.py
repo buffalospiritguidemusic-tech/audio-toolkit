@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-AudioToolkit CLI — OpenVINO Stem Separation, Google Gemini Audio Engine & HuggingFace Voice Cloner.
+AudioToolkit CLI — OpenVINO Stem Separation, Google Gemini Audio Engine, HuggingFace Voice Cloner
+& Music Dataset Curator / Genre-Crossover Style Remixer.
 
 Examples:
   python cli.py devices
   python cli.py separate song.wav --mode vocals --engine openvino --analyze
-  python cli.py tts "Hello from the studio!" --engine hf --personality "🎬 Deep Movie Trailer Voice — Onyx & George Blend (Cinematic Baritone)"
-  python cli.py tts "Welcome to the show! <laugh>" --engine google --voice Kore --personality "🎙️ Late-Night Radio DJ (Smooth, Charismatic, Warm)"
-  python cli.py clone-voice vocals.wav --name "MySingerClone" --preview "Testing my newly cloned voice!"
-  python cli.py google-audio song.mp3 --task analyze
-  python cli.py google-music "128 BPM melodic techno synth arpeggio with deep sub bass"
+  python cli.py build-dataset --name "RHCP_Californication" --folder ~/Music/Californication --artist "Red Hot Chili Peppers" --genre "funk rock, melodic guitar" --bars 8
+  python cli.py remix --source "🌶️ Red Hot Chili Peppers — Californication (1999 Album DNA)" --genre "🌴 Tropical House (Kygo / Thomas Jack — 114 BPM Sun-Drenched Marimbas & Plucked Synths)" --track song.mp3
+  python cli.py tts "Hello from the studio!" --engine hf
+  python cli.py clone-voice vocals.wav --name "MySingerClone"
   python cli.py web --port 7860
 """
 from __future__ import annotations
@@ -115,6 +115,62 @@ def cmd_batch(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_build_dataset(args: argparse.Namespace) -> int:
+    from modules.dataset_builder import TRAINING_PRESETS, build_music_dataset
+
+    preset_map = {v["id"]: k for k, v in TRAINING_PRESETS.items()}
+    preset_label = preset_map.get(args.preset, next(iter(TRAINING_PRESETS.keys())))
+
+    profile = build_music_dataset(
+        dataset_name=args.name,
+        audio_files=args.files or [],
+        folder_path=args.folder,
+        urls=args.urls or [],
+        artist_or_style_tag=args.artist or args.name,
+        genre_tags=args.genre or "",
+        preset_label=preset_label,
+        slicing_mode=args.slicing,
+        bars_per_slice=args.bars,
+        fixed_seconds=args.seconds,
+        overlap_ratio=args.overlap,
+        include_full_mix=not args.stems_only,
+        separate_stems_mode=args.separate_stems,
+        normalize_audio=True,
+        skip_silence=True,
+        use_gemini_captions=args.gemini_captions,
+        create_zip=not args.no_zip,
+        progress_cb=_cli_progress,
+    )
+    print("\n=== Dataset & Musical DNA Profile Created ===")
+    print(f"  Dataset Folder   : {profile['dataset_dir']}")
+    print(f"  Manifest JSONL   : {profile['metadata_jsonl']}")
+    print(f"  Total Slices     : {profile['num_total_slices']} across {profile['num_source_tracks']} track(s)")
+    print(f"  Median BPM       : {profile['median_bpm']} BPM (Range: {profile['bpm_range']})")
+    print(f"  Dominant Keys    : {profile['dominant_keys']}")
+    print(f"  Signature Chords : {profile['signature_chords']}")
+    if profile.get("zip_path"):
+        print(f"  Training ZIP     : {profile['zip_path']}")
+    return 0
+
+
+def cmd_remix(args: argparse.Namespace) -> int:
+    from modules.style_remixer import generate_style_crossover
+
+    out_wav, report, meta = generate_style_crossover(
+        source_profile_label=args.source,
+        target_genre_label=args.genre,
+        generation_backend=args.backend,
+        reference_track_path=args.track,
+        custom_song_focus=args.focus or "",
+        target_bpm_override=args.bpm,
+        max_duration_sec=args.duration,
+        progress_cb=_cli_progress,
+    )
+    print("\n" + report)
+    print(f"\nSaved Genre-Crossover Audio -> {out_wav}")
+    return 0
+
+
 def cmd_tts(args: argparse.Namespace) -> int:
     out_path = Path(args.output).expanduser().resolve() if args.output else None
     if args.engine == "google":
@@ -193,7 +249,7 @@ def cmd_web(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="audio-toolkit",
-        description="OpenVINO Stem Separation, Google Gemini Audio Engine & HuggingFace Voice Cloning Studio",
+        description="OpenVINO Stem Separation, Music Dataset Curator, Genre-Crossover Remixer, Google Gemini Audio & HuggingFace Voice Cloner",
     )
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -220,6 +276,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--device", default=OV_DEVICE)
     p_batch.add_argument("--format", choices=["wav", "flac", "mp3"], default="wav")
     p_batch.add_argument("--output", "-o", default=None)
+
+    p_ds = sub.add_parser("build-dataset", help="Curate, stem-split, and chop songs/albums/URLs into bar-aligned training datasets & style profiles")
+    p_ds.add_argument("--name", required=True, help="Dataset / Style Profile name (e.g. 'RHCP_Californication')")
+    p_ds.add_argument("--files", nargs="*", help="One or more local audio file paths")
+    p_ds.add_argument("--folder", default=None, help="Local directory containing album/artist audio tracks")
+    p_ds.add_argument("--urls", nargs="*", help="One or more YouTube / SoundCloud / Suno URLs")
+    p_ds.add_argument("--artist", default="", help="Artist or album trigger tag (e.g. 'Red Hot Chili Peppers, Californication style')")
+    p_ds.add_argument("--genre", default="", help="Genre/instrument tags (e.g. 'melodic funk rock, clean Stratocaster')")
+    p_ds.add_argument("--preset", choices=["ace_step_lora", "musicgen_audiocraft", "rvc_svc_vocal", "bitwig_bar_loops"], default="ace_step_lora")
+    p_ds.add_argument("--slicing", choices=["bars", "seconds"], default="bars", help="Slice on exact beat/bar boundaries or fixed seconds")
+    p_ds.add_argument("--bars", type=int, default=8, help="Bars per slice when --slicing=bars (default: 8)")
+    p_ds.add_argument("--seconds", type=float, default=15.0, help="Seconds per slice when --slicing=seconds (default: 15.0)")
+    p_ds.add_argument("--overlap", type=float, default=0.0, help="Overlap ratio between consecutive slices (0.0 - 0.5)")
+    p_ds.add_argument("--separate-stems", choices=["none", "vocals", "4stem", "6stem"], default="none", help="Also split stems via OpenVINO before slicing")
+    p_ds.add_argument("--stems-only", action="store_true", help="Only include separated stems (omit full_mix)")
+    p_ds.add_argument("--gemini-captions", action="store_true", help="Enrich captions with Google Gemini 3.8 Flash")
+    p_ds.add_argument("--no-zip", action="store_true", help="Skip creating training .zip archive")
+
+    p_rx = sub.add_parser("remix", help="Generate a Genre-Crossover track (e.g. RHCP Californication -> Tropical House)")
+    p_rx.add_argument("--source", default="🌶️ Red Hot Chili Peppers — Californication (1999 Album DNA)", help="Curated dataset or Artist DNA profile")
+    p_rx.add_argument("--genre", default="🌴 Tropical House (Kygo / Thomas Jack — 114 BPM Sun-Drenched Marimbas & Plucked Synths)", help="Target crossover genre")
+    p_rx.add_argument("--track", default=None, help="Optional reference audio track for Local OpenVINO Stem-Guided Genre Transformation")
+    p_rx.add_argument("--backend", choices=["hybrid_auto", "local_stem_remix", "google_lyria"], default="hybrid_auto")
+    p_rx.add_argument("--focus", default="", help="Optional song/element focus (e.g. 'Scar Tissue clean guitar motif')")
+    p_rx.add_argument("--bpm", type=float, default=None, help="Override target BPM")
+    p_rx.add_argument("--duration", type=float, default=30.0, help="Max duration in seconds for local stem remixing (default: 30s)")
 
     p_tts = sub.add_parser("tts", help="Synthesize speech using HuggingFace Personality/Cloned Voices or Google Gemini 3.8 TTS")
     p_tts.add_argument("text", help="Text to synthesize")
@@ -263,6 +345,8 @@ def main() -> int:
         "devices": cmd_devices,
         "separate": cmd_separate,
         "batch": cmd_batch,
+        "build-dataset": cmd_build_dataset,
+        "remix": cmd_remix,
         "tts": cmd_tts,
         "clone-voice": cmd_clone_voice,
         "google-audio": cmd_google_audio,

@@ -14,8 +14,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Generated audio outputs, downloads, and cached models/voices
+# Generated audio outputs, downloads, datasets, and cached models/voices
 output/
+datasets/
 models/openvino_cache/
 models/cloned_voices/*.npy
 models/cloned_voices/*.wav

@@ -15,11 +15,13 @@ OUTPUT_DIR = BASE_DIR / "output"
 MODELS_DIR = BASE_DIR / "models"
 OV_CACHE_DIR = MODELS_DIR / "openvino_cache"
 VOICES_DIR = MODELS_DIR / "cloned_voices"
+DATASETS_DIR = BASE_DIR / "datasets"
 
 OUTPUT_DIR.mkdir(exist_ok=True)
 MODELS_DIR.mkdir(exist_ok=True)
 OV_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 VOICES_DIR.mkdir(parents=True, exist_ok=True)
+DATASETS_DIR.mkdir(parents=True, exist_ok=True)
 
 # ── Google Gemini Audio Engine ─────────────────────────────────────────────────
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""

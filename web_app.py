@@ -6,7 +6,8 @@ Unified web application for:
   1. 🎙️ OpenVINO Stem Separator & Vocal Isolator (HTDemucs / RoFormer + BPM/Key/Chord analysis)
   2. 🧬 HuggingFace Voice Cloning & Personality TTS Studio (Kokoro-82M ONNX + inno-kokoro Zero-Shot Cloner + F5-TTS Space Bridge)
   3. ✨ Google Gemini Audio Engine (Gemini 3.8 Flash TTS, Voice Design, Voice Replication, Gemini 3.5 Transcribe, Lyria 3.5 Music Gen)
-  4. ⚡ OpenVINO Runtime & Device Status
+  4. 🎛️ Dataset Curator & Genre-Crossover Style Remixer (Ingest songs/albums/URLs, chop into bar-locked LoRA/AudioCraft/RVC training slices, and reimagine artists/albums in any target genre like RHCP Californication -> Tropical House)
+  5. ⚡ OpenVINO Runtime & Studio Status
 """
 from __future__ import annotations
 
@@ -19,6 +20,11 @@ import gradio as gr
 
 from config import GEMINI_API_KEY, OUTPUT_DIR, OV_DEVICE
 from modules.analyzer import analyze
+from modules.dataset_builder import (
+    TRAINING_PRESETS,
+    build_music_dataset,
+    list_curated_datasets,
+)
 from modules.downloader import download_youtube
 from modules.google_audio import (
     GOOGLE_PERSONALITY_PRESETS,
@@ -41,6 +47,12 @@ from modules.hf_voice_cloner import (
 )
 from modules.openvino_engine import get_openvino_info
 from modules.separator import separate
+from modules.style_remixer import (
+    TARGET_GENRE_STYLES,
+    build_crossover_prompt,
+    generate_style_crossover,
+    get_all_style_profile_choices,
+)
 
 MODE_MAP = {
     "Vocal / Acapella Isolation (2-Stem: Vocals + Instrumental)": "vocals",
@@ -428,10 +440,157 @@ def run_google_music_ui(
     return str(audio_path), md
 
 
+# ── Tab 4: Dataset Curator & Genre-Crossover Style Remixer Handlers ───────────
+
+def run_build_dataset_ui(
+    dataset_name: str,
+    uploaded_files: Optional[list[str]],
+    local_folder: str,
+    urls_text: str,
+    artist_tag: str,
+    genre_tags: str,
+    preset_label: str,
+    slicing_mode_label: str,
+    bars_per_slice: int,
+    fixed_seconds: float,
+    overlap_ratio: float,
+    stem_split_label: str,
+    include_full_mix: bool,
+    use_gemini_captions: bool,
+    gemini_api_key: str,
+    progress=gr.Progress(),
+):
+    if not dataset_name or not dataset_name.strip():
+        raise gr.Error("Please give your dataset / style profile a name (e.g. 'RHCP_Californication').")
+
+    urls = [line.strip() for line in (urls_text or "").splitlines() if line.strip()]
+    if not uploaded_files and not (local_folder and local_folder.strip()) and not urls:
+        raise gr.Error("Please upload audio files, specify a local folder path, or paste one or more URLs.")
+
+    slicing_mode = "bars" if "Bar" in slicing_mode_label else "seconds"
+    stem_mode_map = {
+        "No Stem Split (Slice Full Mix Only — Fastest)": "none",
+        "2-Stem (Vocals + Instrumental via OpenVINO)": "vocals",
+        "4-Stem (Vocals, Drums, Bass, Other via OpenVINO)": "4stem",
+        "6-Stem (+Guitar, +Piano via OpenVINO)": "6stem",
+    }
+    sep_mode = stem_mode_map.get(stem_split_label, "none")
+
+    def _cb(pct: int, msg: str):
+        progress(pct / 100.0, desc=msg)
+
+    try:
+        profile = build_music_dataset(
+            dataset_name=dataset_name.strip(),
+            audio_files=uploaded_files or [],
+            folder_path=local_folder.strip() if local_folder else None,
+            urls=urls,
+            artist_or_style_tag=artist_tag.strip() or dataset_name.strip(),
+            genre_tags=genre_tags.strip(),
+            preset_label=preset_label,
+            slicing_mode=slicing_mode,
+            bars_per_slice=int(bars_per_slice),
+            fixed_seconds=float(fixed_seconds),
+            overlap_ratio=float(overlap_ratio),
+            include_full_mix=include_full_mix,
+            separate_stems_mode=sep_mode,
+            normalize_audio=True,
+            skip_silence=True,
+            use_gemini_captions=use_gemini_captions,
+            gemini_api_key=gemini_api_key,
+            create_zip=True,
+            progress_cb=_cb,
+        )
+    except Exception as exc:
+        raise gr.Error(f"Dataset curation failed: {exc}")
+
+    # Pick first audio slice for instant preview in browser
+    ds_dir = Path(profile["dataset_dir"])
+    sample_wavs = sorted((ds_dir / "slices").rglob("*.wav"))
+    first_slice = str(sample_wavs[0]) if sample_wavs else None
+    zip_file = profile.get("zip_path")
+
+    status = (
+        f"### ✅ Training Dataset & Musical DNA Profile Created!\n"
+        f"- **Dataset Folder:** `{profile['dataset_dir']}`\n"
+        f"- **Training Manifest:** `{profile['metadata_jsonl']}`\n"
+        f"- **Total Slices Created:** `{profile['num_total_slices']}` across `{profile['num_source_tracks']}` source song(s)\n"
+        f"- **Extracted Musical DNA:** Median `{profile['median_bpm']} BPM` (Range `{profile['bpm_range'][0]}–{profile['bpm_range'][1]} BPM`) · "
+        f"**Dominant Keys:** `{', '.join(profile['dominant_keys'])}` · **Signature Chords:** `{', '.join(profile['signature_chords'][:6])}`\n\n"
+        f"✅ **Automatically added to the Genre-Crossover Source Style Profile dropdown on the right!**"
+    )
+
+    updated_profiles = get_all_style_profile_choices()
+    selected_profile = updated_profiles[0] if updated_profiles else None
+    return (
+        status,
+        first_slice,
+        zip_file,
+        gr.update(choices=updated_profiles, value=selected_profile),
+    )
+
+
+def preview_crossover_prompt_ui(
+    source_profile_label: str,
+    target_genre_label: str,
+    custom_focus: str,
+    target_bpm: float,
+) -> str:
+    bpm_override = target_bpm if target_bpm and target_bpm > 0 else None
+    prompt, _ = build_crossover_prompt(
+        source_profile_label=source_profile_label,
+        target_genre_label=target_genre_label,
+        custom_song_focus=custom_focus,
+        target_bpm_override=bpm_override,
+    )
+    return prompt
+
+
+def run_style_crossover_ui(
+    source_profile_label: str,
+    target_genre_label: str,
+    backend_label: str,
+    ref_audio_path: Optional[str],
+    custom_focus: str,
+    target_bpm: float,
+    max_dur: float,
+    gemini_api_key: str,
+    progress=gr.Progress(),
+):
+    backend_map = {
+        "Local OpenVINO Stem-Guided Genre Transformation (Re-Grooves & Time-Stretches Song/Dataset Stems — Works Offline!)": "local_stem_remix",
+        "Google Lyria 3.5 Generative Music Engine (Generates New Track from Fused Musical DNA Prompt)": "google_lyria",
+        "Auto (Use Local Stem Remix if Track/Dataset Provided, else Google Lyria)": "hybrid_auto",
+    }
+    backend = backend_map.get(backend_label, "hybrid_auto")
+    bpm_override = target_bpm if target_bpm and target_bpm > 0 else None
+
+    def _cb(pct: int, msg: str):
+        progress(pct / 100.0, desc=msg)
+
+    try:
+        out_wav, report_md, meta = generate_style_crossover(
+            source_profile_label=source_profile_label,
+            target_genre_label=target_genre_label,
+            generation_backend=backend,
+            reference_track_path=ref_audio_path,
+            custom_song_focus=custom_focus,
+            target_bpm_override=bpm_override,
+            max_duration_sec=float(max_dur),
+            gemini_api_key=gemini_api_key,
+            progress_cb=_cb,
+        )
+    except Exception as exc:
+        raise gr.Error(str(exc))
+
+    return str(out_wav), report_md, meta.get("fused_prompt", "")
+
+
 def get_system_status_json() -> str:
     info = get_openvino_info()
     info["cloned_hf_voices"] = list(load_cloned_personalities().keys())
     info["custom_google_voices"] = list(load_saved_google_voices().keys())
+    info["curated_music_datasets"] = list(list_curated_datasets().keys())
     info["gemini_api_key_configured"] = bool(GEMINI_API_KEY)
     return json.dumps(info, indent=2)
 
@@ -442,11 +601,13 @@ def build_demo() -> gr.Blocks:
     initial_personalities = get_all_personality_choices()
     default_personality = initial_personalities[0] if initial_personalities else None
     raw_kokoro_list = ", ".join(list_raw_kokoro_voices()[:20]) + " …"
+    initial_style_profiles = get_all_style_profile_choices()
 
-    with gr.Blocks(title="OpenVINO & Google Audio Vocal Studio") as demo:
+    with gr.Blocks(title="OpenVINO, HuggingFace & Google Gemini Audio Studio") as demo:
         gr.Markdown(
             "# 🎛️ OpenVINO, HuggingFace & Google Gemini Audio Studio\n"
-            "**1. Isolate Vocals & Stems (OpenVINO)** · **2. Clone Voices & Speak as Personalities (HuggingFace ONNX)** · **3. Google Gemini 3.8 TTS, Voice Replication, Transcription & Lyria Music**"
+            "**1. Isolate Vocals & Stems (OpenVINO)** · **2. Clone Voices & Speak as Personalities (HuggingFace ONNX)** · "
+            "**3. Google Gemini 3.8 Audio Engine** · **4. Dataset Curator & Genre-Crossover Style Remixer (e.g. RHCP Californication → Tropical House)**"
         )
 
         with gr.Tabs() as main_tabs:
@@ -792,10 +953,192 @@ def build_demo() -> gr.Blocks:
                         )
 
             # ══════════════════════════════════════════════════════════════════
-            # TAB 4: OPENVINO RUNTIME & DEVICE INFO
+            # TAB 4: DATASET CURATOR & GENRE-CROSSOVER STYLE REMIXER
             # ══════════════════════════════════════════════════════════════════
-            with gr.Tab("⚡ 4. OpenVINO & Studio Status", id="tab_status"):
-                sys_json = gr.Code(value=get_system_status_json, language="json", label="OpenVINO & Voice Registry Status")
+            with gr.Tab("🎛️ 4. Dataset Curator & Genre-Crossover Studio", id="tab_dataset"):
+                gr.Markdown(
+                    "### 📀 Trainable Dataset Slicer & Genre-Crossover Generator (e.g. *Red Hot Chili Peppers — Californication* → *Tropical House*)\n"
+                    "- **Step A (Left):** Drop in songs, an entire album folder, or YouTube/Suno/SoundCloud URLs. The pipeline detects **BPM, Musical Key, Downbeats, and Chords**, optionally splits stems via **OpenVINO**, chops the audio on **exact 4-bar / 8-bar boundaries** (or fixed seconds) to meet LoRA / AudioCraft / RVC training requirements, writes `.txt` captions + `metadata.jsonl`, and saves a **Musical DNA Style Profile**.\n"
+                    "- **Step B (Right):** Pick any **Source Artist/Album/Dataset DNA Profile** + any **Target Genre** (*Tropical House*, *Melodic Techno*, *Liquid D&B*, *Synthwave*, *Lo-Fi Boom-Bap*, *Nu-Disco*, *Afro House*) to either **re-groove & time-stretch real song stems locally with OpenVINO** or generate a brand-new crossover track with **Google Lyria 3.5**!"
+                )
+                with gr.Row():
+                    # Left Column: Dataset Builder & Bar-Aligned Chopper
+                    with gr.Column(scale=1):
+                        gr.Markdown("#### 🔪 Step A: Curate & Slice Songs/Albums into a Training Dataset")
+                        ds_name_in = gr.Textbox(
+                            label="Dataset / Style Profile Name",
+                            placeholder="e.g. RHCP_Californication_1999",
+                            value="RHCP_Californication_Style",
+                        )
+                        ds_files_in = gr.File(
+                            label="Upload Songs / Album Tracks (WAV, MP3, FLAC, M4A, OGG)",
+                            file_count="multiple",
+                            type="filepath",
+                        )
+                        ds_folder_in = gr.Textbox(
+                            label="Or Local Folder Path Containing Tracks/Album",
+                            placeholder="e.g. /home/Chasen/Music/Downloaded Music",
+                        )
+                        ds_urls_in = gr.Textbox(
+                            label="Or Paste URLs (One per line — YouTube, SoundCloud, Bandcamp, Suno)",
+                            lines=2,
+                            placeholder="https://youtube.com/watch?v=...",
+                        )
+                        with gr.Row():
+                            ds_artist_in = gr.Textbox(
+                                label="Artist / Album Trigger Tag",
+                                placeholder="e.g. Red Hot Chili Peppers, Californication era",
+                                value="Red Hot Chili Peppers, Californication era",
+                            )
+                            ds_genre_in = gr.Textbox(
+                                label="Base Genre / Instrument Tags",
+                                placeholder="e.g. melodic funk rock, clean Stratocaster arpeggios, slap bass",
+                                value="melodic Californian alternative funk rock, clean Stratocaster guitar, melodic bass",
+                            )
+                        ds_preset_in = gr.Dropdown(
+                            label="Target Training Architecture Preset",
+                            choices=list(TRAINING_PRESETS.keys()),
+                            value=next(iter(TRAINING_PRESETS.keys())),
+                        )
+                        with gr.Row():
+                            ds_slice_mode_in = gr.Radio(
+                                label="Chopping Mode",
+                                choices=["Beat/Bar-Aligned Slicing (Musical Downbeats)", "Fixed Duration Windows (Seconds)"],
+                                value="Beat/Bar-Aligned Slicing (Musical Downbeats)",
+                            )
+                            ds_bars_in = gr.Slider(label="Bars per Slice", minimum=2, maximum=16, step=2, value=8)
+                            ds_sec_in = gr.Slider(label="Seconds (if Fixed)", minimum=4.0, maximum=30.0, step=1.0, value=15.0)
+                        with gr.Row():
+                            ds_overlap_in = gr.Slider(label="Slice Overlap Ratio", minimum=0.0, maximum=0.5, step=0.1, value=0.0)
+                            ds_stems_in = gr.Dropdown(
+                                label="OpenVINO Stem Separation During Slicing",
+                                choices=[
+                                    "No Stem Split (Slice Full Mix Only — Fastest)",
+                                    "2-Stem (Vocals + Instrumental via OpenVINO)",
+                                    "4-Stem (Vocals, Drums, Bass, Other via OpenVINO)",
+                                    "6-Stem (+Guitar, +Piano via OpenVINO)",
+                                ],
+                                value="No Stem Split (Slice Full Mix Only — Fastest)",
+                            )
+                        with gr.Row():
+                            ds_fullmix_in = gr.Checkbox(label="Include Full Mix Slices", value=True)
+                            ds_gemini_cap_in = gr.Checkbox(label="Enrich Slice Captions with Google Gemini 3.8 Flash", value=False)
+
+                        ds_build_btn = gr.Button("🔪 Chop Audio, Extract Musical DNA & Build Training Dataset", variant="primary", size="lg")
+                        ds_status_out = gr.Markdown("_Configure your songs/folder above and click **Build Training Dataset**._")
+                        ds_sample_out = gr.Audio(label="🎧 Audition Sample Slice from Dataset", type="filepath")
+                        ds_zip_out = gr.File(label="📦 Download Complete LoRA / AudioCraft Training Dataset (.zip)")
+
+                    # Right Column: Genre-Crossover Generator & Stem-Guided Style Remixer
+                    with gr.Column(scale=1):
+                        gr.Markdown("#### 🌴 Step B: Genre-Crossover Generator & Stem-Guided Style Remixer")
+                        rx_source_in = gr.Dropdown(
+                            label="1. Select Source Artist / Album / Curated Dataset DNA",
+                            choices=initial_style_profiles,
+                            value="🌶️ Red Hot Chili Peppers — Californication (1999 Album DNA)",
+                        )
+                        rx_genre_in = gr.Dropdown(
+                            label="2. Select Target Crossover Genre Blueprint",
+                            choices=list(TARGET_GENRE_STYLES.keys()),
+                            value="🌴 Tropical House (Kygo / Thomas Jack — 114 BPM Sun-Drenched Marimbas & Plucked Synths)",
+                        )
+                        rx_focus_in = gr.Textbox(
+                            label="3. Specific Song / Motif Focus (Optional)",
+                            placeholder="e.g. Californication & Scar Tissue clean guitar arpeggios and melodic bassline",
+                            value="Californication & Scar Tissue clean guitar arpeggios and melodic bassline",
+                        )
+                        rx_track_in = gr.Audio(
+                            label="4. Reference Song to Transform Locally (Optional — Upload any track to re-groove its real stems into the Target Genre!)",
+                            type="filepath",
+                        )
+                        with gr.Row():
+                            rx_bpm_in = gr.Slider(
+                                label="Target Genre BPM (0 = Auto from Genre Blueprint)",
+                                minimum=0,
+                                maximum=185,
+                                step=1,
+                                value=114,
+                            )
+                            rx_dur_in = gr.Slider(
+                                label="Max Remix Preview Duration (Seconds)",
+                                minimum=10,
+                                maximum=60,
+                                step=5,
+                                value=25,
+                            )
+                        rx_backend_in = gr.Radio(
+                            label="Crossover Generation Engine",
+                            choices=[
+                                "Auto (Use Local Stem Remix if Track/Dataset Provided, else Google Lyria)",
+                                "Local OpenVINO Stem-Guided Genre Transformation (Re-Grooves & Time-Stretches Song/Dataset Stems — Works Offline!)",
+                                "Google Lyria 3.5 Generative Music Engine (Generates New Track from Fused Musical DNA Prompt)",
+                            ],
+                            value="Auto (Use Local Stem Remix if Track/Dataset Provided, else Google Lyria)",
+                        )
+                        rx_prompt_preview = gr.Textbox(
+                            label="🧬 Auto-Fused Musical DNA + Target Genre Production Prompt (Also copy-pasteable into ACE-Step / Suno / Udio)",
+                            lines=4,
+                            value=preview_crossover_prompt_ui(
+                                "🌶️ Red Hot Chili Peppers — Californication (1999 Album DNA)",
+                                "🌴 Tropical House (Kygo / Thomas Jack — 114 BPM Sun-Drenched Marimbas & Plucked Synths)",
+                                "Californication & Scar Tissue clean guitar arpeggios and melodic bassline",
+                                114,
+                            ),
+                        )
+                        rx_run_btn = gr.Button("🌴 Generate Genre-Crossover Track / Stem Remix", variant="primary", size="lg")
+                        rx_audio_out = gr.Audio(label="🔊 Generated Genre-Crossover Track (24-bit WAV)", type="filepath")
+                        rx_report_out = gr.Markdown()
+
+                # Live prompt preview updates when user changes Source DNA or Target Genre
+                for ctrl in (rx_source_in, rx_genre_in, rx_focus_in, rx_bpm_in):
+                    ctrl.change(
+                        fn=preview_crossover_prompt_ui,
+                        inputs=[rx_source_in, rx_genre_in, rx_focus_in, rx_bpm_in],
+                        outputs=[rx_prompt_preview],
+                    )
+
+                ds_build_btn.click(
+                    fn=run_build_dataset_ui,
+                    inputs=[
+                        ds_name_in,
+                        ds_files_in,
+                        ds_folder_in,
+                        ds_urls_in,
+                        ds_artist_in,
+                        ds_genre_in,
+                        ds_preset_in,
+                        ds_slice_mode_in,
+                        ds_bars_in,
+                        ds_sec_in,
+                        ds_overlap_in,
+                        ds_stems_in,
+                        ds_fullmix_in,
+                        ds_gemini_cap_in,
+                        google_api_key_in,
+                    ],
+                    outputs=[ds_status_out, ds_sample_out, ds_zip_out, rx_source_in],
+                )
+
+                rx_run_btn.click(
+                    fn=run_style_crossover_ui,
+                    inputs=[
+                        rx_source_in,
+                        rx_genre_in,
+                        rx_backend_in,
+                        rx_track_in,
+                        rx_focus_in,
+                        rx_bpm_in,
+                        rx_dur_in,
+                        google_api_key_in,
+                    ],
+                    outputs=[rx_audio_out, rx_report_out, rx_prompt_preview],
+                )
+
+            # ══════════════════════════════════════════════════════════════════
+            # TAB 5: OPENVINO RUNTIME & DEVICE INFO
+            # ══════════════════════════════════════════════════════════════════
+            with gr.Tab("⚡ 5. OpenVINO & Studio Status", id="tab_status"):
+                sys_json = gr.Code(value=get_system_status_json, language="json", label="OpenVINO, Datasets & Voice Registry Status")
                 refresh_btn = gr.Button("🔄 Refresh Status")
                 refresh_btn.click(fn=get_system_status_json, outputs=sys_json)
 
