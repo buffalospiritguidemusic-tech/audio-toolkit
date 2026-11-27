@@ -3,11 +3,14 @@
 AudioToolkit Browser Studio (Gradio)
 ────────────────────────────────────
 Unified web application for:
-  1. 🎙️ OpenVINO Stem Separator & Vocal Isolator (HTDemucs / RoFormer + BPM/Key/Chord analysis)
-  2. 🧬 HuggingFace Voice Cloning & Personality TTS Studio (Kokoro-82M ONNX + inno-kokoro Zero-Shot Cloner + F5-TTS Space Bridge)
-  3. ✨ Google Gemini Audio Engine (Gemini 3.8 Flash TTS, Voice Design, Voice Replication, Gemini 3.5 Transcribe, Lyria 3.5 Music Gen)
-  4. 🎛️ Dataset Curator & Genre-Crossover Style Remixer (Ingest songs/albums/URLs, chop into bar-locked LoRA/AudioCraft/RVC training slices, and reimagine artists/albums in any target genre like RHCP Californication -> Tropical House)
-  5. ⚡ OpenVINO Runtime & Studio Status
+  1. 🎙️ OpenVINO Stem Separator & Vocal Isolator (with Prominent BPM / Key / Camelot HUD + Live WebAudio Scope)
+  2. 💎 Song DNA™ & Real-Time Spectrograph Lab (Flagship Premium Feature: 6-Axis Song DNA Radar, Harmonic & Melodic Contour, 4-Panel Spectrograph, Real-Time WebAudio Waterfall/Oscilloscope)
+  3. 🧬 HuggingFace Voice Cloning & Personality TTS Studio (Kokoro-82M ONNX + inno-kokoro Zero-Shot Cloner)
+  4. ✨ Google Gemini 3.8 Audio Engine (Gemini 3.8 Flash TTS, Voice Design, Voice Replication, Gemini 3.5 Transcribe, Lyria 3.5 Music)
+  5. 🎛️ Dataset Curator & Genre-Crossover Style Remixer (e.g. RHCP Californication -> Tropical House)
+  6. 📊 Artist Sonic Data Lab (Fleetwood Mac 'Rumours' 10-Feature Acoustic Engine + Custom Song Benchmark)
+  7. 🎬 Audio-Reactive Video Visualizer Studio (Claude + Buffalo Spirit Guide Procedural Painted/Neon Skull & FFT Equalizer Video Generator)
+  8. ⚡ OpenVINO Runtime & Studio Status
 """
 from __future__ import annotations
 
@@ -19,7 +22,15 @@ from typing import Optional
 import gradio as gr
 
 from config import GEMINI_API_KEY, OUTPUT_DIR, OV_DEVICE
-from modules.analyzer import analyze
+from modules.analyzer import analyze, format_prominent_bpm_key_banner
+from modules.artist_data_lab import (
+    NUMERIC_COLS,
+    benchmark_custom_track_against_album,
+    find_sonic_neighbours_and_correlation,
+    get_album_kpi_summary_md,
+    load_rumours_dataset,
+    render_album_overview_and_quadrants,
+)
 from modules.dataset_builder import (
     TRAINING_PRESETS,
     build_music_dataset,
@@ -47,11 +58,23 @@ from modules.hf_voice_cloner import (
 )
 from modules.openvino_engine import get_openvino_info
 from modules.separator import separate
+from modules.spectral_scope import (
+    get_realtime_webaudio_visualizer_html,
+    get_realtime_webaudio_visualizer_js,
+    render_song_dna_radar,
+    render_spectrograph_suite,
+)
 from modules.style_remixer import (
     TARGET_GENRE_STYLES,
     build_crossover_prompt,
     generate_style_crossover,
     get_all_style_profile_choices,
+)
+from modules.video_visualizer import (
+    DEFAULT_ARTIST,
+    DEFAULT_TITLE,
+    render_visualizer_frame_preview,
+    render_visualizer_video,
 )
 
 MODE_MAP = {
@@ -67,7 +90,7 @@ ENGINE_MAP = {
 }
 
 
-# ── Tab 1: Stem Separation Handler ────────────────────────────────────────────
+# ── Tab 1: Stem Separation Handler (with Prominent BPM/Key/DNA Banner) ────────
 
 def run_separation_ui(
     audio_file: Optional[str],
@@ -78,6 +101,7 @@ def run_separation_ui(
     ov_hint: str,
     output_format: str,
     run_analysis: bool,
+    premium_dna: bool,
     progress=gr.Progress(),
 ):
     t0 = time.time()
@@ -110,30 +134,24 @@ def run_separation_ui(
 
     zip_path = str(stems.pop("_zip")) if "_zip" in stems else None
 
-    analysis_md = "_Audio analysis skipped._"
+    banner_html = ""
+    spec_img = None
+    dna_img = None
     if run_analysis:
-        progress(0.95, desc="Running BPM / Key / Chord analysis …")
+        progress(0.92, desc="Extracting Prominent BPM, Key, Harmonic/Melodic Contour & Song DNA™ …")
         try:
             meta = analyze(src_path, output_dir=out_dir, save_json=True)
-            chords_preview = ", ".join(c["chord"] for c in meta.get("chords", [])[:12]) or "N/A"
-            analysis_md = (
-                f"**Track:** `{src_path.name}`  \n"
-                f"**BPM:** `{meta.get('bpm', 0):.1f}` · "
-                f"**Key:** `{meta.get('key', 'N/A')}` · "
-                f"**Time Signature:** `{meta.get('time_signature', 'N/A')}` · "
-                f"**Duration:** `{meta.get('duration_sec', 0):.1f}s`  \n"
-                f"**Opening Chords:** `{chords_preview}`"
-            )
+            banner_html = format_prominent_bpm_key_banner(meta, is_premium=premium_dna)
+            spec_img = str(render_spectrograph_suite(src_path, meta=meta, output_path=out_dir / "spectrograph.png"))
+            dna_img = str(render_song_dna_radar(meta, output_path=out_dir / "song_dna_radar.png"))
         except Exception as exc:
-            analysis_md = f"_Analysis error: {exc}_"
+            banner_html = f"<div style='color:#f87171;'>Analysis warning: {exc}</div>"
 
     elapsed = time.time() - t0
     status = (
         f"### ✅ Separation Complete in {elapsed:.1f}s\n"
         f"- **Engine:** `{engine}` | **Mode:** `{mode}` | **OpenVINO Device:** `{ov_device}` (`{ov_hint}`)\n"
-        f"- **Output Folder:** `{out_dir}`\n"
-        f"- 💡 *Tip: Click **Send Isolated Vocals to Voice Cloner** below to clone this singer's voice!*\n\n"
-        f"{analysis_md}"
+        f"- **Output Folder:** `{out_dir}`"
     )
 
     def _stem_val(key: str):
@@ -141,6 +159,7 @@ def run_separation_ui(
         return str(p) if p and Path(p).exists() else None
 
     return (
+        banner_html,
         status,
         _stem_val("vocals"),
         _stem_val("instrumental"),
@@ -149,11 +168,47 @@ def run_separation_ui(
         _stem_val("other"),
         _stem_val("guitar"),
         _stem_val("piano"),
+        spec_img,
+        dna_img,
         zip_path,
     )
 
 
-# ── Tab 2: HuggingFace Voice Cloning & Personality TTS Handlers ───────────────
+# ── Tab 2: Premium Song DNA™ & Spectrograph Lab Handler ───────────────────────
+
+def run_song_dna_lab_ui(
+    audio_file: Optional[str],
+    youtube_url: str,
+    max_spec_sec: float,
+    premium_tier: bool,
+    progress=gr.Progress(),
+):
+    if audio_file:
+        src_path = Path(audio_file)
+    elif youtube_url and youtube_url.strip():
+        progress(0.1, desc="Downloading audio from URL …")
+        src_path = download_youtube(youtube_url.strip(), output_dir=OUTPUT_DIR / "_downloads")
+    else:
+        raise gr.Error("Please upload an audio track or paste a YouTube URL to extract its Song DNA™.")
+
+    progress(0.35, desc="Computing BPM, Key, Camelot, Roman Chords & Melodic Pitch Trajectory …")
+    out_dir = OUTPUT_DIR / f"{src_path.stem}_dna"
+    meta = analyze(src_path, output_dir=out_dir, save_json=True)
+    banner_html = format_prominent_bpm_key_banner(meta, is_premium=premium_tier)
+
+    progress(0.70, desc="Rendering 4-Panel Mel Spectrograph, Chromagram, HPSS & Euler Tonnetz …")
+    spec_path = render_spectrograph_suite(src_path, meta=meta, max_duration_sec=float(max_spec_sec), output_path=out_dir / "spectrograph_suite.png")
+    dna_path = render_song_dna_radar(meta, output_path=out_dir / "song_dna_radar.png")
+
+    return (
+        banner_html,
+        str(dna_path),
+        str(spec_path),
+        json.dumps(meta, indent=2),
+    )
+
+
+# ── Tab 3: HuggingFace Voice Cloning & Personality TTS Handlers ───────────────
 
 def get_personality_description_md(personality_label: str) -> str:
     if not personality_label:
@@ -277,7 +332,7 @@ def run_hf_voice_enroll_ui(
     )
 
 
-# ── Tab 3: Google Gemini Audio Engine Handlers ────────────────────────────────
+# ── Tab 4: Google Gemini Audio Engine Handlers ────────────────────────────────
 
 def get_google_voice_choices() -> list[str]:
     custom = load_saved_google_voices()
@@ -440,7 +495,7 @@ def run_google_music_ui(
     return str(audio_path), md
 
 
-# ── Tab 4: Dataset Curator & Genre-Crossover Style Remixer Handlers ───────────
+# ── Tab 5: Dataset Curator & Genre-Crossover Style Remixer Handlers ───────────
 
 def run_build_dataset_ui(
     dataset_name: str,
@@ -504,7 +559,6 @@ def run_build_dataset_ui(
     except Exception as exc:
         raise gr.Error(f"Dataset curation failed: {exc}")
 
-    # Pick first audio slice for instant preview in browser
     ds_dir = Path(profile["dataset_dir"])
     sample_wavs = sorted((ds_dir / "slices").rglob("*.wav"))
     first_slice = str(sample_wavs[0]) if sample_wavs else None
@@ -586,6 +640,118 @@ def run_style_crossover_ui(
     return str(out_wav), report_md, meta.get("fused_prompt", "")
 
 
+# ── Tab 6: Artist Sonic Data Lab (Fleetwood Mac Rumours) Handlers ─────────────
+
+def run_artist_lab_explore_ui(
+    x_feat: str,
+    y_feat: str,
+    seed_track: str,
+    k_val: int,
+):
+    p_heat, p_quad = render_album_overview_and_quadrants(x_feat=x_feat, y_feat=y_feat)
+    neighbours_df, p_knn, p_corr = find_sonic_neighbours_and_correlation(seed_track=seed_track, k=int(k_val))
+    return str(p_heat), str(p_quad), neighbours_df, str(p_knn), str(p_corr)
+
+
+def run_artist_lab_custom_benchmark_ui(
+    audio_file: Optional[str],
+    youtube_url: str,
+    progress=gr.Progress(),
+):
+    if audio_file:
+        src_path = Path(audio_file)
+    elif youtube_url and youtube_url.strip():
+        progress(0.15, desc="Downloading track from URL …")
+        src_path = download_youtube(youtube_url.strip(), output_dir=OUTPUT_DIR / "_downloads")
+    else:
+        raise gr.Error("Please upload an audio file or paste a YouTube URL to benchmark against Fleetwood Mac's 'Rumours'.")
+
+    progress(0.5, desc="Extracting 10-D Acoustic Vector & running k-NN similarity against 'Rumours' …")
+    summary_md, matches_df, cmp_png = benchmark_custom_track_against_album(src_path)
+    return summary_md, matches_df, str(cmp_png)
+
+
+# ── Tab 7: Claude + Buffalo Spirit Guide Video Visualizer Handlers ────────────
+
+def run_visualizer_preview_ui(
+    audio_file: Optional[str],
+    art_label: str,
+    preview_sec: float,
+    res_choice: str,
+    bpm_val: float,
+    title_str: str,
+    artist_str: str,
+    profile_choice: str,
+    show_spec: bool,
+):
+    art_map = {
+        "Painted Southwestern Buffalo Skull + Medicine Wheel (`skull2.py`)": "painted",
+        "Neon Ornamental Carved Skull + Rotating Mandala (`skull.py`)": "neon",
+        "Shaggy Neon Buffalo Head + Mandala (`head.py`)": "shaggy_neon",
+    }
+    art = art_map.get(art_label, "painted")
+    png_path = render_visualizer_frame_preview(
+        audio_path=audio_file,
+        preview_time_sec=float(preview_sec),
+        art_style=art,
+        resolution=res_choice,
+        bpm=float(bpm_val) if bpm_val > 0 else 124.0,
+        title=title_str,
+        artist=artist_str,
+        profile_mode=profile_choice,
+        show_spectrum_bars=show_spec,
+    )
+    return str(png_path)
+
+
+def run_visualizer_video_ui(
+    audio_file: Optional[str],
+    art_label: str,
+    start_sec: float,
+    dur_sec: float,
+    res_choice: str,
+    fps_val: int,
+    bpm_val: float,
+    title_str: str,
+    artist_str: str,
+    profile_choice: str,
+    show_spec: bool,
+    progress=gr.Progress(),
+):
+    if not audio_file:
+        raise gr.Error("Please upload an audio track (or select one of your TBY / Remix bounces) to render a visualizer video.")
+    art_map = {
+        "Painted Southwestern Buffalo Skull + Medicine Wheel (`skull2.py`)": "painted",
+        "Neon Ornamental Carved Skull + Rotating Mandala (`skull.py`)": "neon",
+        "Shaggy Neon Buffalo Head + Mandala (`head.py`)": "shaggy_neon",
+    }
+    art = art_map.get(art_label, "painted")
+
+    def _cb(pct: int, msg: str):
+        progress(pct / 100.0, desc=msg)
+
+    mp4_path, png_path = render_visualizer_video(
+        audio_path=audio_file,
+        art_style=art,
+        start_sec=float(start_sec),
+        duration_sec=float(dur_sec),
+        resolution=res_choice,
+        fps=int(fps_val),
+        bpm=float(bpm_val) if bpm_val > 0 else None,
+        title=title_str,
+        artist=artist_str,
+        profile_mode=profile_choice,
+        show_spectrum_bars=show_spec,
+        progress_cb=_cb,
+    )
+    status = (
+        f"### 🎬 Audio-Reactive Visualizer Video Rendered!\n"
+        f"- **Video File (H.264 + 320k AAC):** `{mp4_path}`\n"
+        f"- **Art Style:** `{art}` · **Resolution:** `{res_choice}` @ `{fps_val} fps` · **Duration:** `{dur_sec}s`"
+    )
+    return str(mp4_path), str(png_path), status
+
+
 def get_system_status_json() -> str:
     info = get_openvino_info()
     info["cloned_hf_voices"] = list(load_cloned_personalities().keys())
@@ -602,19 +768,30 @@ def build_demo() -> gr.Blocks:
     default_personality = initial_personalities[0] if initial_personalities else None
     raw_kokoro_list = ", ".join(list_raw_kokoro_voices()[:20]) + " …"
     initial_style_profiles = get_all_style_profile_choices()
+    rumours_df, _, _ = load_rumours_dataset()
+    rumours_tracks = rumours_df["Track"].unique().tolist()
 
-    with gr.Blocks(title="OpenVINO, HuggingFace & Google Gemini Audio Studio") as demo:
+    with gr.Blocks(title="OpenVINO, Song DNA™, HuggingFace & Google Gemini Audio Studio") as demo:
         gr.Markdown(
-            "# 🎛️ OpenVINO, HuggingFace & Google Gemini Audio Studio\n"
-            "**1. Isolate Vocals & Stems (OpenVINO)** · **2. Clone Voices & Speak as Personalities (HuggingFace ONNX)** · "
-            "**3. Google Gemini 3.8 Audio Engine** · **4. Dataset Curator & Genre-Crossover Style Remixer (e.g. RHCP Californication → Tropical House)**"
+            "# 🎛️ OpenVINO, Song DNA™, HuggingFace & Google Gemini Audio Studio\n"
+            "**1. Stem Separator (Prominent BPM/Key HUD)** · **2. 💎 Song DNA™ & Live Spectrograph Lab** · **3. 🧬 HuggingFace Voice Cloner** · "
+            "**4. ✨ Google Gemini 3.8 Audio** · **5. 🎛️ Dataset Slicer & Genre-Crossover Remixer** · **6. 📊 Artist Sonic Data Lab (*Rumours*)** · **7. 🎬 Automated Video Visualizer**"
+        )
+
+        # Global Real-Time WebAudio Oscilloscope, Waterfall Spectrograph & 64-Band FFT Spectrum Bar
+        gr.HTML(
+            value=get_realtime_webaudio_visualizer_html(),
+            js_on_load=get_realtime_webaudio_visualizer_js(),
         )
 
         with gr.Tabs() as main_tabs:
             # ══════════════════════════════════════════════════════════════════
             # TAB 1: OPENVINO STEM SEPARATOR & VOCAL ISOLATOR
             # ══════════════════════════════════════════════════════════════════
-            with gr.Tab("🎙️ 1. OpenVINO Stem Separator & Vocal Isolator", id="tab_sep"):
+            with gr.Tab("🎙️ 1. OpenVINO Stem Separator", id="tab_sep"):
+                sep_banner_out = gr.HTML(
+                    value="<div style='background:#090d16;border:1px dashed #334155;border-radius:10px;padding:12px;text-align:center;color:#94a3b8;font-size:13px;'>⚡ Prominent <b>BPM</b>, <b>Musical Key</b>, <b>Camelot Code</b>, <b>Harmonic Chord Loop</b>, <b>Melodic Range</b> & <b>💎 Premium Song DNA™</b> will appear here upon separation.</div>"
+                )
                 with gr.Row():
                     with gr.Column(scale=1):
                         audio_in = gr.Audio(label="Upload Audio Track", type="filepath")
@@ -633,8 +810,10 @@ def build_demo() -> gr.Blocks:
                             device_in = gr.Dropdown(label="OpenVINO Device", choices=["AUTO", "CPU", "GPU", "NPU"], value=OV_DEVICE)
                             hint_in = gr.Dropdown(label="Performance Hint", choices=["LATENCY", "THROUGHPUT"], value="LATENCY")
                             fmt_in = gr.Dropdown(label="Export Format", choices=["wav", "flac", "mp3"], value="wav")
-                        analyze_in = gr.Checkbox(label="Run BPM, Musical Key & Chord Analysis (Bitwig-Ready)", value=True)
-                        run_btn = gr.Button("🚀 Separate Stems", variant="primary", size="lg")
+                        with gr.Row():
+                            analyze_in = gr.Checkbox(label="Run Prominent BPM, Key, Harmonic & Melodic Analysis", value=True)
+                            premium_dna_in = gr.Checkbox(label="💎 Unlock Premium Song DNA™ Profile & Spectrograph", value=True)
+                        run_btn = gr.Button("🚀 Separate Stems & Extract Song DNA™", variant="primary", size="lg")
 
                     with gr.Column(scale=1):
                         status_out = gr.Markdown("_Upload a track and click **Separate Stems** to begin._")
@@ -650,10 +829,16 @@ def build_demo() -> gr.Blocks:
                             piano_out = gr.Audio(label="🎹 Piano (6-Stem)", type="filepath")
                         zip_out = gr.File(label="📦 Download All Stems (.zip)")
 
+                with gr.Accordion("📈 Spectrograph Suite & 💎 Song DNA™ Radar Charts (Auto-Generated)", open=False):
+                    with gr.Row():
+                        sep_dna_img_out = gr.Image(label="💎 Song DNA™ 6-Axis Radar & Scale-Degree Profile", type="filepath")
+                        sep_spec_img_out = gr.Image(label="📈 4-Panel Mel Spectrograph, Chromagram, HPSS & Tonnetz", type="filepath")
+
                 run_btn.click(
                     fn=run_separation_ui,
-                    inputs=[audio_in, url_in, mode_in, engine_in, device_in, hint_in, fmt_in, analyze_in],
+                    inputs=[audio_in, url_in, mode_in, engine_in, device_in, hint_in, fmt_in, analyze_in, premium_dna_in],
                     outputs=[
+                        sep_banner_out,
                         status_out,
                         vocals_out,
                         inst_out,
@@ -662,20 +847,54 @@ def build_demo() -> gr.Blocks:
                         other_out,
                         guitar_out,
                         piano_out,
+                        sep_spec_img_out,
+                        sep_dna_img_out,
                         zip_out,
                     ],
                 )
 
             # ══════════════════════════════════════════════════════════════════
-            # TAB 2: HUGGINGFACE VOICE CLONING & PERSONALITY TTS STUDIO
+            # TAB 2: PREMIUM SONG DNA™ & SPECTROGRAPH LAB
             # ══════════════════════════════════════════════════════════════════
-            with gr.Tab("🧬 2. HuggingFace Voice Cloning & Personality TTS", id="tab_hf"):
+            with gr.Tab("💎 2. Song DNA™ & Spectrograph Lab", id="tab_dna"):
+                gr.Markdown(
+                    "### 💎 Flagship Premium Feature: Song DNA™ Profile, Harmonic/Melodic Intelligence & 4-Panel Spectrograph\n"
+                    "Extracts a song's **Prominent BPM (with Half/Double-Time)**, **Musical Key & Camelot Wheel Code**, **Functional Roman Numeral Chord Progression**, "
+                    "**Modal Flavor (Dorian, Aeolian, Mixolydian, Ionian, Phrygian)**, **Lead Melodic Pitch Trajectory (`Hz` & Note Span)**, **6-Axis Song DNA™ Radar**, and **4-Panel Spectrograph Suite**."
+                )
+                with gr.Row():
+                    with gr.Column(scale=1):
+                        dna_audio_in = gr.Audio(label="Upload Any Track or Stem for Deep Song DNA™ Analysis", type="filepath")
+                        dna_url_in = gr.Textbox(label="Or Paste YouTube URL", placeholder="https://youtube.com/watch?v=...")
+                        with gr.Row():
+                            dna_dur_in = gr.Slider(label="Spectrograph Analysis Window (Seconds)", minimum=15, maximum=120, step=5, value=60)
+                            dna_tier_in = gr.Checkbox(label="💎 Enable Premium Song DNA™ Tier View", value=True)
+                        dna_run_btn = gr.Button("💎 Extract Song DNA™ & Render Spectrograph Suite", variant="primary", size="lg")
+                    with gr.Column(scale=2):
+                        dna_banner_out = gr.HTML()
+
+                with gr.Row():
+                    dna_radar_out = gr.Image(label="💎 Song DNA™ 6-Axis Radar & 12-Tone Scale Profile", type="filepath")
+                    dna_spec_out = gr.Image(label="📈 4-Panel Mel Spectrograph + Pitch Contour + CQT Chromagram + HPSS + Tonnetz", type="filepath")
+
+                with gr.Accordion("📄 Raw Song DNA™ JSON Telemetry (Bitwig / DAW / Training Ready)", open=False):
+                    dna_json_out = gr.Code(language="json", label="Song DNA™ JSON")
+
+                dna_run_btn.click(
+                    fn=run_song_dna_lab_ui,
+                    inputs=[dna_audio_in, dna_url_in, dna_dur_in, dna_tier_in],
+                    outputs=[dna_banner_out, dna_radar_out, dna_spec_out, dna_json_out],
+                )
+
+            # ══════════════════════════════════════════════════════════════════
+            # TAB 3: HUGGINGFACE VOICE CLONING & PERSONALITY TTS STUDIO
+            # ══════════════════════════════════════════════════════════════════
+            with gr.Tab("🧬 3. HuggingFace Voice Cloner & Personalities", id="tab_hf"):
                 gr.Markdown(
                     "### 🎭 Select a Vocal Personality or Clone Any Voice Locally (100% Open-Source HuggingFace ONNX)\n"
                     "Powered locally by **`Kokoro-82M-v1.0-ONNX`** and **`remsky/kokoro-inno-clone-tuner`** (zero-shot speaker embedding + prosody matching in ~1 second on CPU, no API key required), plus optional **`F5-TTS`** cloud cloning."
                 )
                 with gr.Row():
-                    # Left Column: Synthesize Speech with Personality Selector
                     with gr.Column(scale=1):
                         gr.Markdown("#### 🗣️ Step A: Speak with Selected Personality")
                         hf_personality_dd = gr.Dropdown(
@@ -690,12 +909,9 @@ def build_demo() -> gr.Blocks:
                             label="Text to Speak",
                             lines=4,
                             value="Welcome back to the studio. Everything you hear right now is generated locally using open-source Hugging Face models.",
-                            placeholder="Type whatever you want the selected personality or cloned voice to say...",
                         )
                         with gr.Row():
-                            hf_speed_in = gr.Slider(
-                                label="Speaking Speed", minimum=0.6, maximum=1.6, step=0.05, value=1.0
-                            )
+                            hf_speed_in = gr.Slider(label="Speaking Speed", minimum=0.6, maximum=1.6, step=0.05, value=1.0)
                             hf_lang_in = gr.Dropdown(
                                 label="Language / Accent",
                                 choices=["Auto (Match Personality)", "en-us", "en-gb", "fr-fr", "es", "it", "ja", "cmn"],
@@ -714,44 +930,23 @@ def build_demo() -> gr.Blocks:
                                 f"**Mix multiple raw Kokoro voices** using `voice:weight` syntax (e.g. `af_heart:0.65, bf_emma:0.35`).  \n"
                                 f"*Available raw voices:* `{raw_kokoro_list}`"
                             )
-                            hf_custom_blend_in = gr.Textbox(
-                                label="Custom Voice Blend Formula (Optional)",
-                                placeholder="e.g. am_onyx:0.7, bm_george:0.3",
-                            )
-                            hf_instant_ref_in = gr.Audio(
-                                label="One-Shot Reference Audio Override (Optional — required for Cloud F5-TTS)",
-                                type="filepath",
-                            )
-                            hf_ref_transcript_in = gr.Textbox(
-                                label="Reference Audio Transcript (Optional — only used by Cloud F5-TTS)",
-                                placeholder="Leave blank for automatic transcription...",
-                            )
+                            hf_custom_blend_in = gr.Textbox(label="Custom Voice Blend Formula (Optional)", placeholder="e.g. am_onyx:0.7, bm_george:0.3")
+                            hf_instant_ref_in = gr.Audio(label="One-Shot Reference Audio Override (Optional)", type="filepath")
+                            hf_ref_transcript_in = gr.Textbox(label="Reference Audio Transcript (Optional — for Cloud F5-TTS)")
 
                         hf_speak_btn = gr.Button("🎙️ Generate Speech with Personality", variant="primary", size="lg")
                         hf_tts_audio_out = gr.Audio(label="🔊 Generated Personality Speech (24-bit WAV)", type="filepath")
                         hf_tts_status_out = gr.Markdown()
 
-                    # Right Column: Zero-Shot Voice Cloning Studio
                     with gr.Column(scale=1):
                         gr.Markdown(
                             "#### 🧬 Step B: Clone a New Voice into Your Personality List\n"
-                            "Upload or record **3 to 30 seconds** of clean speech or isolated singing vocals (you can even send `vocals.wav` directly from Tab 1!). "
-                            "The HuggingFace `inno-kokoro` ONNX tuner extracts the speaker's timbre, spectral tilt, pitch (F0), and syllable cadence into a reusable `.npy` personality."
+                            "Upload or record **3 to 30 seconds** of clean speech or isolated singing vocals (or send `vocals.wav` directly from Tab 1!)."
                         )
-                        hf_clone_audio_in = gr.Audio(
-                            label="Upload or Record Reference Voice to Clone (3–30s WAV/MP3/FLAC)",
-                            type="filepath",
-                        )
+                        hf_clone_audio_in = gr.Audio(label="Upload or Record Reference Voice to Clone (3–30s WAV/MP3/FLAC)", type="filepath")
                         with gr.Row():
-                            hf_clone_name_in = gr.Textbox(
-                                label="New Personality Name",
-                                placeholder="e.g. My Voice, Track Lead Singer, Cyberpunk Host",
-                            )
-                            hf_clone_lang_in = gr.Dropdown(
-                                label="Base Language",
-                                choices=["en-us", "en-gb", "fr-fr", "es", "it", "ja", "cmn"],
-                                value="en-us",
-                            )
+                            hf_clone_name_in = gr.Textbox(label="New Personality Name", placeholder="e.g. My Voice, Track Lead Singer")
+                            hf_clone_lang_in = gr.Dropdown(label="Base Language", choices=["en-us", "en-gb", "fr-fr", "es", "it", "ja", "cmn"], value="en-us")
                         hf_clone_preview_in = gr.Textbox(
                             label="Audition Preview Sentence",
                             value="Hello! I have been cloned into a custom voice personality ready for your music and audio projects.",
@@ -760,34 +955,17 @@ def build_demo() -> gr.Blocks:
                         hf_clone_preview_out = gr.Audio(label="🎧 Cloned Voice Audition Preview", type="filepath")
                         hf_clone_status_out = gr.Markdown("_Upload a reference clip and click **Clone Voice**._")
 
-                hf_personality_dd.change(
-                    fn=get_personality_description_md,
-                    inputs=[hf_personality_dd],
-                    outputs=[hf_persona_desc],
-                )
-
+                hf_personality_dd.change(fn=get_personality_description_md, inputs=[hf_personality_dd], outputs=[hf_persona_desc])
                 hf_speak_btn.click(
                     fn=run_hf_personality_tts_ui,
-                    inputs=[
-                        hf_text_in,
-                        hf_personality_dd,
-                        hf_backend_in,
-                        hf_speed_in,
-                        hf_lang_in,
-                        hf_custom_blend_in,
-                        hf_instant_ref_in,
-                        hf_ref_transcript_in,
-                    ],
+                    inputs=[hf_text_in, hf_personality_dd, hf_backend_in, hf_speed_in, hf_lang_in, hf_custom_blend_in, hf_instant_ref_in, hf_ref_transcript_in],
                     outputs=[hf_tts_audio_out, hf_tts_status_out],
                 )
-
                 hf_clone_btn.click(
                     fn=run_hf_voice_enroll_ui,
                     inputs=[hf_clone_audio_in, hf_clone_name_in, hf_clone_lang_in, hf_clone_preview_in],
                     outputs=[hf_personality_dd, hf_clone_preview_out, hf_clone_status_out, hf_persona_desc],
                 )
-
-                # Wire Tab 1 "Send Isolated Vocals to Voice Cloner" button
                 send_to_cloner_btn.click(
                     fn=lambda v_path: (v_path, "Isolated_Vocal_Clone", gr.Tabs(selected="tab_hf")),
                     inputs=[vocals_out],
@@ -795,14 +973,12 @@ def build_demo() -> gr.Blocks:
                 )
 
             # ══════════════════════════════════════════════════════════════════
-            # TAB 3: GOOGLE GEMINI AUDIO ENGINE
+            # TAB 4: GOOGLE GEMINI AUDIO ENGINE
             # ══════════════════════════════════════════════════════════════════
-            with gr.Tab("✨ 3. Google Gemini Audio Engine", id="tab_google"):
+            with gr.Tab("✨ 4. Google Gemini Audio Engine", id="tab_google"):
                 gr.Markdown(
                     "### ✨ Google Gemini 3.8 Audio Engine (`google-genai` Interactions API)\n"
-                    "Includes **Gemini 3.8 Flash TTS** (30 Studio Voices + Personality Style Annotations + Inline Vocal Tags like `<laugh>`, `<sigh>`, `<short pause>`), "
-                    "**Voice Design** (text-to-voice persona creation), **Voice Replication** (reference + consent cloning), "
-                    "**Gemini 3.5 Transcribe & Producer Analysis**, and **Lyria 3.5 Music Generation**."
+                    "Includes **Gemini 3.8 Flash TTS**, **Voice Design**, **Voice Replication**, **Gemini 3.5 Transcribe & Producer Analysis**, and **Lyria 3.5 Music Generation**."
                 )
                 google_api_key_in = gr.Textbox(
                     label="🔑 Google Gemini API Key (Optional if GEMINI_API_KEY is set in .env)",
@@ -812,7 +988,6 @@ def build_demo() -> gr.Blocks:
                 )
 
                 with gr.Tabs():
-                    # Sub-tab 3A: Gemini 3.8 TTS & Personality Studio
                     with gr.Tab("🗣️ Gemini 3.8 Expressive TTS & Personalities"):
                         with gr.Row():
                             with gr.Column(scale=1):
@@ -826,10 +1001,7 @@ def build_demo() -> gr.Blocks:
                                     choices=get_google_voice_choices(),
                                     value="Auto (Match Personality)",
                                 )
-                                g_style_in = gr.Textbox(
-                                    label="Additional Style / Director Notes (`speech_metadata` annotation)",
-                                    placeholder="e.g. speak with a conspiratorial whisper, building excitement at the end",
-                                )
+                                g_style_in = gr.Textbox(label="Additional Style / Director Notes (`speech_metadata` annotation)")
                                 g_model_in = gr.Dropdown(
                                     label="Gemini TTS Model",
                                     choices=["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
@@ -852,39 +1024,22 @@ def build_demo() -> gr.Blocks:
                             outputs=[g_tts_audio_out, g_tts_status_out],
                         )
 
-                    # Sub-tab 3B: Google Voice Design & Voice Replication
                     with gr.Tab("🧬 Google Voice Design & Voice Replication"):
                         with gr.Row():
                             with gr.Column(scale=1):
-                                gr.Markdown(
-                                    "#### 🎨 1. Google Voice Design (`type='prompted'`)\n"
-                                    "Create a brand-new persistent voice persona purely from a natural-language description (no audio recording needed)."
-                                )
+                                gr.Markdown("#### 🎨 1. Google Voice Design (`type='prompted'`)")
                                 g_vd_name = gr.Textbox(label="Custom Voice Name", placeholder="e.g. Cyberpunk Ship AI")
-                                g_vd_desc = gr.Textbox(
-                                    label="Vocal Timbre, Age, Accent & Delivery Description",
-                                    lines=3,
-                                    placeholder="e.g. A warm, mature British male voice with a calm and measured cadence, ideal for sci-fi narration.",
-                                )
+                                g_vd_desc = gr.Textbox(label="Vocal Timbre, Age, Accent & Delivery Description", lines=3)
                                 g_vd_btn = gr.Button("🎨 Create Voice Persona from Description", variant="primary")
                                 g_vd_sample_out = gr.Audio(label="🎧 Audition Sample Returned by Google", type="filepath")
                                 g_vd_status_out = gr.Markdown()
 
                             with gr.Column(scale=1):
-                                gr.Markdown(
-                                    "#### 🎙️ 2. Google Voice Replication (`type='replicated'`)\n"
-                                    "Clone a real speaker via Google's Voices API. Requires a 10–30s reference clip and a consent recording from the same speaker."
-                                )
+                                gr.Markdown("#### 🎙️ 2. Google Voice Replication (`type='replicated'`)")
                                 g_vr_name = gr.Textbox(label="Replicated Voice Name", placeholder="e.g. Studio Vocalist Clone")
                                 g_vr_src = gr.Audio(label="Reference Speaker Audio (10–30s WAV)", type="filepath")
-                                g_vr_consent = gr.Audio(
-                                    label="Speaker Consent Audio ('I am the owner of this voice and I consent to Google using this voice...')",
-                                    type="filepath",
-                                )
-                                g_vr_store = gr.Checkbox(
-                                    label="Store persistently in Google Cloud project (uncheck for zero-retention encrypted client key)",
-                                    value=True,
-                                )
+                                g_vr_consent = gr.Audio(label="Speaker Consent Audio", type="filepath")
+                                g_vr_store = gr.Checkbox(label="Store persistently in Google Cloud project", value=True)
                                 g_vr_btn = gr.Button("🧬 Replicate Voice with Google", variant="secondary")
                                 g_vr_status_out = gr.Markdown()
 
@@ -893,14 +1048,12 @@ def build_demo() -> gr.Blocks:
                             inputs=[g_vd_name, g_vd_desc, google_api_key_in],
                             outputs=[g_voice_in, g_vd_sample_out, g_vd_status_out],
                         )
-
                         g_vr_btn.click(
                             fn=run_google_voice_replicate_ui,
                             inputs=[g_vr_name, g_vr_src, g_vr_consent, g_vr_store, google_api_key_in],
                             outputs=[g_voice_in, g_vr_status_out],
                         )
 
-                    # Sub-tab 3C: Gemini 3.5 Transcribe & Producer Audio Analysis
                     with gr.Tab("📝 Gemini 3.5 Transcribe & Producer Audio Intelligence"):
                         with gr.Row():
                             with gr.Column(scale=1):
@@ -913,10 +1066,7 @@ def build_demo() -> gr.Blocks:
                                     ],
                                     value="Producer Analysis & Lyrics Breakdown (`gemini-3.8-flash`)",
                                 )
-                                g_intel_prompt = gr.Textbox(
-                                    label="Custom Question or Prompt (Optional)",
-                                    placeholder="Leave blank for full producer breakdown (lyrics, genre, instrumentation, arrangement, mix notes)...",
-                                )
+                                g_intel_prompt = gr.Textbox(label="Custom Question or Prompt (Optional)")
                                 g_intel_btn = gr.Button("🔍 Analyze / Transcribe with Google Gemini", variant="primary")
                             with gr.Column(scale=1):
                                 g_intel_out = gr.Markdown("_Results will appear here._")
@@ -927,7 +1077,6 @@ def build_demo() -> gr.Blocks:
                             outputs=[g_intel_out],
                         )
 
-                    # Sub-tab 3D: Google Lyria 3.5 Music & Loop Generator
                     with gr.Tab("🎵 Google Lyria 3.5 Music & Loop Generator"):
                         with gr.Row():
                             with gr.Column(scale=1):
@@ -953,53 +1102,24 @@ def build_demo() -> gr.Blocks:
                         )
 
             # ══════════════════════════════════════════════════════════════════
-            # TAB 4: DATASET CURATOR & GENRE-CROSSOVER STYLE REMIXER
+            # TAB 5: DATASET CURATOR & GENRE-CROSSOVER STYLE REMIXER
             # ══════════════════════════════════════════════════════════════════
-            with gr.Tab("🎛️ 4. Dataset Curator & Genre-Crossover Studio", id="tab_dataset"):
+            with gr.Tab("🎛️ 5. Dataset Curator & Genre-Crossover", id="tab_dataset"):
                 gr.Markdown(
                     "### 📀 Trainable Dataset Slicer & Genre-Crossover Generator (e.g. *Red Hot Chili Peppers — Californication* → *Tropical House*)\n"
-                    "- **Step A (Left):** Drop in songs, an entire album folder, or YouTube/Suno/SoundCloud URLs. The pipeline detects **BPM, Musical Key, Downbeats, and Chords**, optionally splits stems via **OpenVINO**, chops the audio on **exact 4-bar / 8-bar boundaries** (or fixed seconds) to meet LoRA / AudioCraft / RVC training requirements, writes `.txt` captions + `metadata.jsonl`, and saves a **Musical DNA Style Profile**.\n"
-                    "- **Step B (Right):** Pick any **Source Artist/Album/Dataset DNA Profile** + any **Target Genre** (*Tropical House*, *Melodic Techno*, *Liquid D&B*, *Synthwave*, *Lo-Fi Boom-Bap*, *Nu-Disco*, *Afro House*) to either **re-groove & time-stretch real song stems locally with OpenVINO** or generate a brand-new crossover track with **Google Lyria 3.5**!"
+                    "Slice songs/albums/URLs on **exact musical bar boundaries** for LoRA / AudioCraft / RVC training, and re-groove or generate genre-crossover tracks."
                 )
                 with gr.Row():
-                    # Left Column: Dataset Builder & Bar-Aligned Chopper
                     with gr.Column(scale=1):
                         gr.Markdown("#### 🔪 Step A: Curate & Slice Songs/Albums into a Training Dataset")
-                        ds_name_in = gr.Textbox(
-                            label="Dataset / Style Profile Name",
-                            placeholder="e.g. RHCP_Californication_1999",
-                            value="RHCP_Californication_Style",
-                        )
-                        ds_files_in = gr.File(
-                            label="Upload Songs / Album Tracks (WAV, MP3, FLAC, M4A, OGG)",
-                            file_count="multiple",
-                            type="filepath",
-                        )
-                        ds_folder_in = gr.Textbox(
-                            label="Or Local Folder Path Containing Tracks/Album",
-                            placeholder="e.g. /home/Chasen/Music/Downloaded Music",
-                        )
-                        ds_urls_in = gr.Textbox(
-                            label="Or Paste URLs (One per line — YouTube, SoundCloud, Bandcamp, Suno)",
-                            lines=2,
-                            placeholder="https://youtube.com/watch?v=...",
-                        )
+                        ds_name_in = gr.Textbox(label="Dataset / Style Profile Name", value="RHCP_Californication_Style")
+                        ds_files_in = gr.File(label="Upload Songs / Album Tracks", file_count="multiple", type="filepath")
+                        ds_folder_in = gr.Textbox(label="Or Local Folder Path Containing Tracks/Album", placeholder="/home/Chasen/Music/Downloaded Music")
+                        ds_urls_in = gr.Textbox(label="Or Paste URLs (One per line — YouTube, SoundCloud, Bandcamp, Suno)", lines=2)
                         with gr.Row():
-                            ds_artist_in = gr.Textbox(
-                                label="Artist / Album Trigger Tag",
-                                placeholder="e.g. Red Hot Chili Peppers, Californication era",
-                                value="Red Hot Chili Peppers, Californication era",
-                            )
-                            ds_genre_in = gr.Textbox(
-                                label="Base Genre / Instrument Tags",
-                                placeholder="e.g. melodic funk rock, clean Stratocaster arpeggios, slap bass",
-                                value="melodic Californian alternative funk rock, clean Stratocaster guitar, melodic bass",
-                            )
-                        ds_preset_in = gr.Dropdown(
-                            label="Target Training Architecture Preset",
-                            choices=list(TRAINING_PRESETS.keys()),
-                            value=next(iter(TRAINING_PRESETS.keys())),
-                        )
+                            ds_artist_in = gr.Textbox(label="Artist / Album Trigger Tag", value="Red Hot Chili Peppers, Californication era")
+                            ds_genre_in = gr.Textbox(label="Base Genre / Instrument Tags", value="melodic Californian alternative funk rock, clean Stratocaster guitar")
+                        ds_preset_in = gr.Dropdown(label="Target Training Architecture Preset", choices=list(TRAINING_PRESETS.keys()), value=next(iter(TRAINING_PRESETS.keys())))
                         with gr.Row():
                             ds_slice_mode_in = gr.Radio(
                                 label="Chopping Mode",
@@ -1025,11 +1145,10 @@ def build_demo() -> gr.Blocks:
                             ds_gemini_cap_in = gr.Checkbox(label="Enrich Slice Captions with Google Gemini 3.8 Flash", value=False)
 
                         ds_build_btn = gr.Button("🔪 Chop Audio, Extract Musical DNA & Build Training Dataset", variant="primary", size="lg")
-                        ds_status_out = gr.Markdown("_Configure your songs/folder above and click **Build Training Dataset**._")
+                        ds_status_out = gr.Markdown()
                         ds_sample_out = gr.Audio(label="🎧 Audition Sample Slice from Dataset", type="filepath")
-                        ds_zip_out = gr.File(label="📦 Download Complete LoRA / AudioCraft Training Dataset (.zip)")
+                        ds_zip_out = gr.File(label="📦 Download Complete Training Dataset (.zip)")
 
-                    # Right Column: Genre-Crossover Generator & Stem-Guided Style Remixer
                     with gr.Column(scale=1):
                         gr.Markdown("#### 🌴 Step B: Genre-Crossover Generator & Stem-Guided Style Remixer")
                         rx_source_in = gr.Dropdown(
@@ -1044,28 +1163,12 @@ def build_demo() -> gr.Blocks:
                         )
                         rx_focus_in = gr.Textbox(
                             label="3. Specific Song / Motif Focus (Optional)",
-                            placeholder="e.g. Californication & Scar Tissue clean guitar arpeggios and melodic bassline",
                             value="Californication & Scar Tissue clean guitar arpeggios and melodic bassline",
                         )
-                        rx_track_in = gr.Audio(
-                            label="4. Reference Song to Transform Locally (Optional — Upload any track to re-groove its real stems into the Target Genre!)",
-                            type="filepath",
-                        )
+                        rx_track_in = gr.Audio(label="4. Reference Song to Transform Locally (Optional)", type="filepath")
                         with gr.Row():
-                            rx_bpm_in = gr.Slider(
-                                label="Target Genre BPM (0 = Auto from Genre Blueprint)",
-                                minimum=0,
-                                maximum=185,
-                                step=1,
-                                value=114,
-                            )
-                            rx_dur_in = gr.Slider(
-                                label="Max Remix Preview Duration (Seconds)",
-                                minimum=10,
-                                maximum=60,
-                                step=5,
-                                value=25,
-                            )
+                            rx_bpm_in = gr.Slider(label="Target Genre BPM (0 = Auto)", minimum=0, maximum=185, step=1, value=114)
+                            rx_dur_in = gr.Slider(label="Max Remix Preview Duration (Seconds)", minimum=10, maximum=60, step=5, value=25)
                         rx_backend_in = gr.Radio(
                             label="Crossover Generation Engine",
                             choices=[
@@ -1076,7 +1179,7 @@ def build_demo() -> gr.Blocks:
                             value="Auto (Use Local Stem Remix if Track/Dataset Provided, else Google Lyria)",
                         )
                         rx_prompt_preview = gr.Textbox(
-                            label="🧬 Auto-Fused Musical DNA + Target Genre Production Prompt (Also copy-pasteable into ACE-Step / Suno / Udio)",
+                            label="🧬 Auto-Fused Musical DNA + Target Genre Production Prompt",
                             lines=4,
                             value=preview_crossover_prompt_ui(
                                 "🌶️ Red Hot Chili Peppers — Californication (1999 Album DNA)",
@@ -1089,55 +1192,124 @@ def build_demo() -> gr.Blocks:
                         rx_audio_out = gr.Audio(label="🔊 Generated Genre-Crossover Track (24-bit WAV)", type="filepath")
                         rx_report_out = gr.Markdown()
 
-                # Live prompt preview updates when user changes Source DNA or Target Genre
                 for ctrl in (rx_source_in, rx_genre_in, rx_focus_in, rx_bpm_in):
-                    ctrl.change(
-                        fn=preview_crossover_prompt_ui,
-                        inputs=[rx_source_in, rx_genre_in, rx_focus_in, rx_bpm_in],
-                        outputs=[rx_prompt_preview],
-                    )
+                    ctrl.change(fn=preview_crossover_prompt_ui, inputs=[rx_source_in, rx_genre_in, rx_focus_in, rx_bpm_in], outputs=[rx_prompt_preview])
 
                 ds_build_btn.click(
                     fn=run_build_dataset_ui,
-                    inputs=[
-                        ds_name_in,
-                        ds_files_in,
-                        ds_folder_in,
-                        ds_urls_in,
-                        ds_artist_in,
-                        ds_genre_in,
-                        ds_preset_in,
-                        ds_slice_mode_in,
-                        ds_bars_in,
-                        ds_sec_in,
-                        ds_overlap_in,
-                        ds_stems_in,
-                        ds_fullmix_in,
-                        ds_gemini_cap_in,
-                        google_api_key_in,
-                    ],
+                    inputs=[ds_name_in, ds_files_in, ds_folder_in, ds_urls_in, ds_artist_in, ds_genre_in, ds_preset_in, ds_slice_mode_in, ds_bars_in, ds_sec_in, ds_overlap_in, ds_stems_in, ds_fullmix_in, ds_gemini_cap_in, google_api_key_in],
                     outputs=[ds_status_out, ds_sample_out, ds_zip_out, rx_source_in],
                 )
-
                 rx_run_btn.click(
                     fn=run_style_crossover_ui,
-                    inputs=[
-                        rx_source_in,
-                        rx_genre_in,
-                        rx_backend_in,
-                        rx_track_in,
-                        rx_focus_in,
-                        rx_bpm_in,
-                        rx_dur_in,
-                        google_api_key_in,
-                    ],
+                    inputs=[rx_source_in, rx_genre_in, rx_backend_in, rx_track_in, rx_focus_in, rx_bpm_in, rx_dur_in, google_api_key_in],
                     outputs=[rx_audio_out, rx_report_out, rx_prompt_preview],
                 )
 
             # ══════════════════════════════════════════════════════════════════
-            # TAB 5: OPENVINO RUNTIME & DEVICE INFO
+            # TAB 6: ARTIST SONIC DATA LAB (FLEETWOOD MAC RUMOURS ENGINE)
             # ══════════════════════════════════════════════════════════════════
-            with gr.Tab("⚡ 5. OpenVINO & Studio Status", id="tab_status"):
+            with gr.Tab("📊 6. Artist Sonic Data Lab (Rumours)", id="tab_artist_lab"):
+                gr.Markdown(get_album_kpi_summary_md())
+                with gr.Row():
+                    with gr.Column(scale=1):
+                        gr.Markdown("#### 🔬 1. Explore Album Heatmaps, Mood Quadrants & k-NN Similarity")
+                        al_x_in = gr.Dropdown(label="Mood Quadrant X-Axis Feature", choices=NUMERIC_COLS, value="Tonal Dissonance (Tonnetz)")
+                        al_y_in = gr.Dropdown(label="Mood Quadrant Y-Axis Feature", choices=NUMERIC_COLS, value="Intensity")
+                        al_seed_in = gr.Dropdown(label="k-NN Similarity Seed Track", choices=rumours_tracks, value=rumours_tracks[0])
+                        al_k_in = gr.Slider(label="Number of Nearest Sonic Neighbours (k)", minimum=2, maximum=9, step=1, value=3)
+                        al_explore_btn = gr.Button("📊 Render Album Heatmaps, Mood Quadrants & k-NN Lab", variant="primary")
+                        al_knn_table = gr.Dataframe(label="k-Nearest Sonic Neighbours (Standardized 10-D Z-Space)")
+
+                    with gr.Column(scale=1):
+                        gr.Markdown("#### 🎯 2. Benchmark Any Custom Song or YouTube Track Against *Rumours*")
+                        al_custom_audio = gr.Audio(label="Upload Any Track to Compare Against Fleetwood Mac's 'Rumours'", type="filepath")
+                        al_custom_url = gr.Textbox(label="Or Paste YouTube URL", placeholder="https://youtube.com/watch?v=...")
+                        al_bench_btn = gr.Button("🎯 Benchmark Track vs. Fleetwood Mac — Rumours", variant="secondary", size="lg")
+                        al_bench_md = gr.Markdown()
+                        al_bench_table = gr.Dataframe(label="Closest Track Matches on Fleetwood Mac 'Rumours'")
+
+                with gr.Row():
+                    al_heat_img = gr.Image(label="Album Z-Scored Acoustic Fingerprint Heatmap", type="filepath")
+                    al_quad_img = gr.Image(label="Mood Quadrants Scatter Explorer", type="filepath")
+                with gr.Row():
+                    al_knn_img = gr.Image(label="Seed Track Fingerprint & Nearest Neighbours Heatmap", type="filepath")
+                    al_corr_img = gr.Image(label="10-Feature Pearson Correlation Matrix", type="filepath")
+                al_bench_img = gr.Image(label="Custom Track vs. Fleetwood Mac 'Rumours' Z-Score & Bar Benchmark", type="filepath")
+
+                al_explore_btn.click(
+                    fn=run_artist_lab_explore_ui,
+                    inputs=[al_x_in, al_y_in, al_seed_in, al_k_in],
+                    outputs=[al_heat_img, al_quad_img, al_knn_table, al_knn_img, al_corr_img],
+                )
+                al_bench_btn.click(
+                    fn=run_artist_lab_custom_benchmark_ui,
+                    inputs=[al_custom_audio, al_custom_url],
+                    outputs=[al_bench_md, al_bench_table, al_bench_img],
+                )
+
+            # ══════════════════════════════════════════════════════════════════
+            # TAB 7: CLAUDE + BUFFALO SPIRIT GUIDE VIDEO VISUALIZER STUDIO
+            # ══════════════════════════════════════════════════════════════════
+            with gr.Tab("🎬 7. Audio-Reactive Video Visualizer", id="tab_visualizer"):
+                gr.Markdown(
+                    "### 🎬 Automated Audio-Reactive Music Video & Visualizer Studio (Buffalo Spirit Guide Engine)\n"
+                    "Integrates your procedural **Painted Southwestern Buffalo Skull + Rotating Medicine Wheel (`skull2.py`)**, "
+                    "**Neon Carved Skull + Mandala (`skull.py`)**, and **Shaggy Neon Buffalo Head (`head.py`)** with **Kick/Bass/High FFT envelope tracking**, "
+                    "**scrolling perspective neon synth-grid**, **beat-synced shockwave rings**, **starfield particles**, and **32-band FFT spectrum equalizer bars**."
+                )
+                with gr.Row():
+                    with gr.Column(scale=1):
+                        vis_audio_in = gr.Audio(label="Upload Audio Track (WAV/MP3/FLAC — e.g. TBY Bounce, Remix, or Any Song)", type="filepath")
+                        vis_art_in = gr.Dropdown(
+                            label="Procedural Artwork & Visualizer Theme",
+                            choices=[
+                                "Painted Southwestern Buffalo Skull + Medicine Wheel (`skull2.py`)",
+                                "Neon Ornamental Carved Skull + Rotating Mandala (`skull.py`)",
+                                "Shaggy Neon Buffalo Head + Mandala (`head.py`)",
+                            ],
+                            value="Painted Southwestern Buffalo Skull + Medicine Wheel (`skull2.py`)",
+                        )
+                        with gr.Row():
+                            vis_title_in = gr.Textbox(label="Track Title Overlay", value=DEFAULT_TITLE)
+                            vis_artist_in = gr.Textbox(label="Artist Name Overlay", value=DEFAULT_ARTIST)
+                        with gr.Row():
+                            vis_start_in = gr.Number(label="Start Time (s)", value=0.0)
+                            vis_dur_in = gr.Slider(label="Video Clip Duration (s)", minimum=5, maximum=120, step=5, value=15)
+                            vis_bpm_in = gr.Number(label="BPM (0 = Auto-Detect)", value=124.0)
+                        with gr.Row():
+                            vis_res_in = gr.Dropdown(label="Video Resolution", choices=["854x480", "1280x720", "1920x1080"], value="1280x720")
+                            vis_fps_in = gr.Dropdown(label="Frame Rate (FPS)", choices=[24, 30], value=24)
+                            vis_profile_in = gr.Dropdown(
+                                label="Energy / Section Curve",
+                                choices=["auto_dynamic", "tby2", "tby3"],
+                                value="auto_dynamic",
+                            )
+                        vis_spec_in = gr.Checkbox(label="Overlay 32-Band Audio-Reactive FFT Spectrum Equalizer Bars", value=True)
+                        with gr.Row():
+                            vis_prev_btn = gr.Button("🖼️ Render Instant Frame Preview (PNG)", variant="secondary")
+                            vis_render_btn = gr.Button("🎬 Render Audio-Reactive Video (MP4)", variant="primary", size="lg")
+
+                    with gr.Column(scale=1):
+                        vis_video_out = gr.Video(label="🎬 Rendered Audio-Reactive Visualizer Video (MP4)")
+                        vis_img_out = gr.Image(label="🖼️ High-Res Visualizer Frame Preview", type="filepath")
+                        vis_status_out = gr.Markdown("_Click **Render Instant Frame Preview** to test the artwork or **Render Audio-Reactive Video (MP4)** to generate a video._")
+
+                vis_prev_btn.click(
+                    fn=run_visualizer_preview_ui,
+                    inputs=[vis_audio_in, vis_art_in, vis_start_in, vis_res_in, vis_bpm_in, vis_title_in, vis_artist_in, vis_profile_in, vis_spec_in],
+                    outputs=[vis_img_out],
+                )
+                vis_render_btn.click(
+                    fn=run_visualizer_video_ui,
+                    inputs=[vis_audio_in, vis_art_in, vis_start_in, vis_dur_in, vis_res_in, vis_fps_in, vis_bpm_in, vis_title_in, vis_artist_in, vis_profile_in, vis_spec_in],
+                    outputs=[vis_video_out, vis_img_out, vis_status_out],
+                )
+
+            # ══════════════════════════════════════════════════════════════════
+            # TAB 8: OPENVINO RUNTIME & DEVICE INFO
+            # ══════════════════════════════════════════════════════════════════
+            with gr.Tab("⚡ 8. OpenVINO & Studio Status", id="tab_status"):
                 sys_json = gr.Code(value=get_system_status_json, language="json", label="OpenVINO, Datasets & Voice Registry Status")
                 refresh_btn = gr.Button("🔄 Refresh Status")
                 refresh_btn.click(fn=get_system_status_json, outputs=sys_json)

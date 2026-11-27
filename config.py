@@ -23,6 +23,10 @@ OV_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 VOICES_DIR.mkdir(parents=True, exist_ok=True)
 DATASETS_DIR.mkdir(parents=True, exist_ok=True)
 
+# Ensure Matplotlib has a writable cache directory inside the workspace
+os.environ.setdefault("MPLCONFIGDIR", str(MODELS_DIR / ".mplconfig"))
+(MODELS_DIR / ".mplconfig").mkdir(parents=True, exist_ok=True)
+
 # ── Google Gemini Audio Engine ─────────────────────────────────────────────────
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
 GEMINI_TTS_MODEL: str = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts")

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-AudioToolkit CLI — OpenVINO Stem Separation, Google Gemini Audio Engine, HuggingFace Voice Cloner
-& Music Dataset Curator / Genre-Crossover Style Remixer.
+AudioToolkit CLI — OpenVINO Stem Separation, Song DNA™, Spectrograph Suite, Artist Sonic Data Lab,
+Automated Audio-Reactive Video Visualizer, Google Gemini Audio Engine & HuggingFace Voice Cloner.
 
 Examples:
   python cli.py devices
   python cli.py separate song.wav --mode vocals --engine openvino --analyze
-  python cli.py build-dataset --name "RHCP_Californication" --folder ~/Music/Californication --artist "Red Hot Chili Peppers" --genre "funk rock, melodic guitar" --bars 8
+  python cli.py song-dna song.mp3
+  python cli.py artist-lab --track song.mp3
+  python cli.py visualizer song.wav --art painted --dur 15 --res 1280x720
+  python cli.py build-dataset --name "RHCP_Californication" --folder ~/Music/Californication --bars 8
   python cli.py remix --source "🌶️ Red Hot Chili Peppers — Californication (1999 Album DNA)" --genre "🌴 Tropical House (Kygo / Thomas Jack — 114 BPM Sun-Drenched Marimbas & Plucked Synths)" --track song.mp3
   python cli.py tts "Hello from the studio!" --engine hf
   python cli.py clone-voice vocals.wav --name "MySingerClone"
@@ -77,11 +80,102 @@ def cmd_separate(args: argparse.Namespace) -> int:
 
     if args.analyze:
         from modules.analyzer import analyze
-        print("\nRunning BPM / Key / Chord Analysis …")
+        from modules.spectral_scope import render_song_dna_radar, render_spectrograph_suite
+        print("\nRunning Prominent BPM / Key / Harmonic / Melodic & Song DNA™ Analysis …")
         meta = analyze(audio_path, output_dir=out_dir, save_json=True)
-        print(f"  BPM: {meta.get('bpm', 0):.1f} | Key: {meta.get('key', 'N/A')} | Time Sig: {meta.get('time_signature', 'N/A')}")
+        harm = meta.get("harmonic_analysis", {})
+        mel = meta.get("melodic_analysis", {})
+        dna = meta.get("song_dna", {})
+        print(f"  ⚡ BPM       : {meta.get('bpm', 0):.1f} BPM (Half: {meta.get('half_time_bpm')} / Double: {meta.get('double_time_bpm')})")
+        print(f"  🎵 KEY       : {meta.get('key', 'N/A')} | Camelot: {meta.get('camelot_code')} | OpenKey: {meta.get('open_key_code')}")
+        print(f"  🎼 HARMONY   : {harm.get('signature_chord_loop')} ({harm.get('dominant_roman_progression')}) | {harm.get('modal_character')}")
+        print(f"  📈 MELODY    : {mel.get('lowest_note')} -> {mel.get('highest_note')} ({mel.get('span_semitones')} st) | {mel.get('contour_archetype')}")
+        print(f"  💎 SONG DNA™ : {dna.get('dna_hex_signature')} | Mood: {dna.get('mood_archetype')}")
+        spec_png = render_spectrograph_suite(audio_path, meta=meta, output_path=out_dir / "spectrograph_suite.png")
+        dna_png = render_song_dna_radar(meta, output_path=out_dir / "song_dna_radar.png")
         print(f"  Saved analysis -> {out_dir / 'analysis.json'}")
+        print(f"  Spectrograph   -> {spec_png}")
+        print(f"  Song DNA Radar -> {dna_png}")
 
+    return 0
+
+
+def cmd_song_dna(args: argparse.Namespace) -> int:
+    from modules.analyzer import analyze
+    from modules.spectral_scope import render_song_dna_radar, render_spectrograph_suite
+
+    audio_path = Path(args.audio).expanduser().resolve()
+    out_dir = Path(args.output).expanduser().resolve() if args.output else (OUTPUT_DIR / f"{audio_path.stem}_dna")
+    meta = analyze(audio_path, output_dir=out_dir, save_json=True)
+    spec_png = render_spectrograph_suite(audio_path, meta=meta, output_path=out_dir / "spectrograph_suite.png")
+    dna_png = render_song_dna_radar(meta, output_path=out_dir / "song_dna_radar.png")
+
+    harm = meta["harmonic_analysis"]
+    mel = meta["melodic_analysis"]
+    dna = meta["song_dna"]
+    print("\n========================================================")
+    print(f"  💎 PREMIUM SONG DNA™ PROFILE — {audio_path.name}")
+    print("========================================================")
+    print(f"  ⚡ TEMPO / BPM     : {meta['bpm']:.1f} BPM (Half: {meta['half_time_bpm']} / Double: {meta['double_time_bpm']})")
+    print(f"  🎵 MUSICAL KEY     : {meta['key']} (Relative: {meta['relative_key']})")
+    print(f"  🧭 CAMELOT / MIX   : {meta['camelot_code']} (OpenKey: {meta['open_key_code']}) | Meter: {meta['time_signature']}")
+    print(f"  🎼 CHORD LOOP      : {harm['signature_chord_loop']} ({harm['dominant_roman_progression']})")
+    print(f"  🎹 MODAL COLOR     : {harm['modal_character']}")
+    print(f"  📈 MELODIC RANGE   : {mel['lowest_note']} -> {mel['highest_note']} ({mel['span_semitones']} semitones) | {mel['contour_archetype']}")
+    print(f"  🧬 DNA SIGNATURE   : {dna['dna_hex_signature']} | Mood: {dna['mood_archetype']}")
+    print(f"  📊 6-AXIS SCORES   : {dna['radar_scores_0_100']}")
+    print(f"  📈 Spectrograph    : {spec_png}")
+    print(f"  🎯 DNA Radar Plot  : {dna_png}")
+    return 0
+
+
+def cmd_artist_lab(args: argparse.Namespace) -> int:
+    from modules.artist_data_lab import (
+        benchmark_custom_track_against_album,
+        find_sonic_neighbours_and_correlation,
+        render_album_overview_and_quadrants,
+    )
+
+    p1, p2 = render_album_overview_and_quadrants()
+    neighbours_df, p3, p4 = find_sonic_neighbours_and_correlation(seed_track=args.seed, k=args.k)
+    print("\n=== Fleetwood Mac · Rumours Sonic Analysis Lab ===")
+    print(f"  Z-Score Heatmap   -> {p1}")
+    print(f"  Mood Quadrants    -> {p2}")
+    print(f"  k-NN Fingerprint  -> {p3}")
+    print(f"  Correlation Lab   -> {p4}")
+    print(f"\nTop {args.k} Sonic Neighbours for '{args.seed}':")
+    print(neighbours_df.to_string(index=False))
+
+    if args.track:
+        summary_md, matches_df, cmp_png = benchmark_custom_track_against_album(Path(args.track).expanduser().resolve())
+        print("\n" + summary_md)
+        print(matches_df.to_string(index=False))
+        print(f"  Comparison Chart  -> {cmp_png}")
+    return 0
+
+
+def cmd_visualizer(args: argparse.Namespace) -> int:
+    from modules.video_visualizer import render_visualizer_video
+
+    audio_path = Path(args.audio).expanduser().resolve()
+    out_path = Path(args.output).expanduser().resolve() if args.output else None
+    mp4_path, png_path = render_visualizer_video(
+        audio_path=audio_path,
+        art_style=args.art,
+        start_sec=args.start,
+        duration_sec=args.dur,
+        resolution=args.res,
+        fps=args.fps,
+        bpm=args.bpm,
+        title=args.title,
+        artist=args.artist,
+        profile_mode=args.profile,
+        show_spectrum_bars=not args.no_spectrum,
+        output_path=out_path,
+        progress_cb=_cli_progress,
+    )
+    print(f"\n🎬 Audio-Reactive Visualizer MP4 -> {mp4_path}")
+    print(f"🖼️ Thumbnail Frame Preview PNG   -> {png_path}")
     return 0
 
 
@@ -249,7 +343,7 @@ def cmd_web(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="audio-toolkit",
-        description="OpenVINO Stem Separation, Music Dataset Curator, Genre-Crossover Remixer, Google Gemini Audio & HuggingFace Voice Cloner",
+        description="OpenVINO Stem Separation, Song DNA™, Spectrograph Suite, Artist Data Lab, Video Visualizer, Google Gemini Audio & HuggingFace Voice Cloner",
     )
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -265,8 +359,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_sep.add_argument("--ir-model", default=None, help="Optional path to local OpenVINO IR (.xml) model")
     p_sep.add_argument("--format", choices=["wav", "flac", "mp3"], default="wav", help="Output audio format (default: wav 24-bit)")
     p_sep.add_argument("--output", "-o", default=None, help="Output directory")
-    p_sep.add_argument("--analyze", action="store_true", help="Also run BPM, Key & Chord analysis")
+    p_sep.add_argument("--analyze", action="store_true", help="Also run BPM, Key, Harmonic, Melodic & Song DNA analysis")
     p_sep.add_argument("--zip", action="store_true", help="Also bundle all stems into a .zip archive")
+
+    p_dna = sub.add_parser("song-dna", help="Run Premium Song DNA™, Harmonic/Melodic Analysis & 4-Panel Spectrograph Suite")
+    p_dna.add_argument("audio", help="Path to audio file")
+    p_dna.add_argument("--output", "-o", default=None, help="Output directory")
+
+    p_lab = sub.add_parser("artist-lab", help="Run the Fleetwood Mac 'Rumours' Sonic Analysis Engine & k-NN Track Benchmark")
+    p_lab.add_argument("--seed", default="The Chain", help="Seed track on Rumours for k-NN similarity")
+    p_lab.add_argument("--k", type=int, default=3, help="Number of nearest sonic neighbours")
+    p_lab.add_argument("--track", default=None, help="Optional custom audio file to benchmark against Rumours")
+
+    p_vis = sub.add_parser("visualizer", help="Render an automated audio-reactive Buffalo Spirit Guide music visualizer video (MP4)")
+    p_vis.add_argument("audio", help="Path to audio file")
+    p_vis.add_argument("--art", choices=["painted", "neon", "shaggy_neon"], default="painted", help="Visualizer art style")
+    p_vis.add_argument("--start", type=float, default=0.0, help="Start time in seconds")
+    p_vis.add_argument("--dur", type=float, default=15.0, help="Duration to render in seconds (default: 15s)")
+    p_vis.add_argument("--res", choices=["854x480", "1280x720", "1920x1080"], default="1280x720")
+    p_vis.add_argument("--fps", type=int, default=24)
+    p_vis.add_argument("--bpm", type=float, default=None, help="Optional BPM override (auto-detected if omitted)")
+    p_vis.add_argument("--title", default="f: (\u2212\u221e, \u221e) \u2192 \u211d")
+    p_vis.add_argument("--artist", default="BUFFALO SPIRIT GUIDE")
+    p_vis.add_argument("--profile", choices=["auto_dynamic", "tby2", "tby3"], default="auto_dynamic")
+    p_vis.add_argument("--no-spectrum", action="store_true", help="Disable 32-band FFT spectrum bar overlay")
+    p_vis.add_argument("--output", "-o", default=None, help="Output MP4 file path")
 
     p_batch = sub.add_parser("batch", help="Batch-separate all audio files in a folder")
     p_batch.add_argument("folder", help="Folder containing audio files")
@@ -282,50 +399,50 @@ def build_parser() -> argparse.ArgumentParser:
     p_ds.add_argument("--files", nargs="*", help="One or more local audio file paths")
     p_ds.add_argument("--folder", default=None, help="Local directory containing album/artist audio tracks")
     p_ds.add_argument("--urls", nargs="*", help="One or more YouTube / SoundCloud / Suno URLs")
-    p_ds.add_argument("--artist", default="", help="Artist or album trigger tag (e.g. 'Red Hot Chili Peppers, Californication style')")
-    p_ds.add_argument("--genre", default="", help="Genre/instrument tags (e.g. 'melodic funk rock, clean Stratocaster')")
+    p_ds.add_argument("--artist", default="", help="Artist or album trigger tag")
+    p_ds.add_argument("--genre", default="", help="Genre/instrument tags")
     p_ds.add_argument("--preset", choices=["ace_step_lora", "musicgen_audiocraft", "rvc_svc_vocal", "bitwig_bar_loops"], default="ace_step_lora")
-    p_ds.add_argument("--slicing", choices=["bars", "seconds"], default="bars", help="Slice on exact beat/bar boundaries or fixed seconds")
-    p_ds.add_argument("--bars", type=int, default=8, help="Bars per slice when --slicing=bars (default: 8)")
-    p_ds.add_argument("--seconds", type=float, default=15.0, help="Seconds per slice when --slicing=seconds (default: 15.0)")
-    p_ds.add_argument("--overlap", type=float, default=0.0, help="Overlap ratio between consecutive slices (0.0 - 0.5)")
-    p_ds.add_argument("--separate-stems", choices=["none", "vocals", "4stem", "6stem"], default="none", help="Also split stems via OpenVINO before slicing")
-    p_ds.add_argument("--stems-only", action="store_true", help="Only include separated stems (omit full_mix)")
-    p_ds.add_argument("--gemini-captions", action="store_true", help="Enrich captions with Google Gemini 3.8 Flash")
-    p_ds.add_argument("--no-zip", action="store_true", help="Skip creating training .zip archive")
+    p_ds.add_argument("--slicing", choices=["bars", "seconds"], default="bars")
+    p_ds.add_argument("--bars", type=int, default=8)
+    p_ds.add_argument("--seconds", type=float, default=15.0)
+    p_ds.add_argument("--overlap", type=float, default=0.0)
+    p_ds.add_argument("--separate-stems", choices=["none", "vocals", "4stem", "6stem"], default="none")
+    p_ds.add_argument("--stems-only", action="store_true")
+    p_ds.add_argument("--gemini-captions", action="store_true")
+    p_ds.add_argument("--no-zip", action="store_true")
 
     p_rx = sub.add_parser("remix", help="Generate a Genre-Crossover track (e.g. RHCP Californication -> Tropical House)")
-    p_rx.add_argument("--source", default="🌶️ Red Hot Chili Peppers — Californication (1999 Album DNA)", help="Curated dataset or Artist DNA profile")
-    p_rx.add_argument("--genre", default="🌴 Tropical House (Kygo / Thomas Jack — 114 BPM Sun-Drenched Marimbas & Plucked Synths)", help="Target crossover genre")
-    p_rx.add_argument("--track", default=None, help="Optional reference audio track for Local OpenVINO Stem-Guided Genre Transformation")
+    p_rx.add_argument("--source", default="🌶️ Red Hot Chili Peppers — Californication (1999 Album DNA)")
+    p_rx.add_argument("--genre", default="🌴 Tropical House (Kygo / Thomas Jack — 114 BPM Sun-Drenched Marimbas & Plucked Synths)")
+    p_rx.add_argument("--track", default=None)
     p_rx.add_argument("--backend", choices=["hybrid_auto", "local_stem_remix", "google_lyria"], default="hybrid_auto")
-    p_rx.add_argument("--focus", default="", help="Optional song/element focus (e.g. 'Scar Tissue clean guitar motif')")
-    p_rx.add_argument("--bpm", type=float, default=None, help="Override target BPM")
-    p_rx.add_argument("--duration", type=float, default=30.0, help="Max duration in seconds for local stem remixing (default: 30s)")
+    p_rx.add_argument("--focus", default="")
+    p_rx.add_argument("--bpm", type=float, default=None)
+    p_rx.add_argument("--duration", type=float, default=30.0)
 
     p_tts = sub.add_parser("tts", help="Synthesize speech using HuggingFace Personality/Cloned Voices or Google Gemini 3.8 TTS")
     p_tts.add_argument("text", help="Text to synthesize")
-    p_tts.add_argument("--engine", choices=["hf", "google"], default="hf", help="TTS engine: 'hf' (local Kokoro ONNX) or 'google' (Gemini 3.8 TTS)")
-    p_tts.add_argument("--personality", default=None, help="Personality label or cloned voice name")
-    p_tts.add_argument("--voice", default="Kore", help="Google Studio voice (e.g. Kore, Puck, Charon, Fenrir)")
-    p_tts.add_argument("--style", default=None, help="Custom delivery style instructions for Google TTS")
-    p_tts.add_argument("--blend", default=None, help="Custom Kokoro voice blend (e.g. 'af_heart:0.7,bf_emma:0.3')")
-    p_tts.add_argument("--ref-audio", default=None, help="Instant zero-shot reference audio file to clone on the fly")
-    p_tts.add_argument("--speed", type=float, default=None, help="Speech speed multiplier (0.5 - 2.0)")
-    p_tts.add_argument("--output", "-o", default=None, help="Output WAV path")
+    p_tts.add_argument("--engine", choices=["hf", "google"], default="hf")
+    p_tts.add_argument("--personality", default=None)
+    p_tts.add_argument("--voice", default="Kore")
+    p_tts.add_argument("--style", default=None)
+    p_tts.add_argument("--blend", default=None)
+    p_tts.add_argument("--ref-audio", default=None)
+    p_tts.add_argument("--speed", type=float, default=None)
+    p_tts.add_argument("--output", "-o", default=None)
 
     p_clone = sub.add_parser("clone-voice", help="Clone any speaker's voice locally from a 3-30s audio clip via HuggingFace inno-kokoro ONNX")
-    p_clone.add_argument("reference_audio", help="Path to reference voice audio (WAV/MP3/FLAC, e.g. isolated vocals.wav)")
-    p_clone.add_argument("--name", required=True, help="Name for the new cloned voice personality")
-    p_clone.add_argument("--lang", default="en-us", help="Language code (en-us, en-gb, fr-fr, es, ja, etc.)")
-    p_clone.add_argument("--preview", default="Hello! This is my newly cloned voice personality.", help="Optional preview sentence to synthesize immediately")
+    p_clone.add_argument("reference_audio", help="Path to reference voice audio")
+    p_clone.add_argument("--name", required=True)
+    p_clone.add_argument("--lang", default="en-us")
+    p_clone.add_argument("--preview", default="Hello! This is my newly cloned voice personality.")
 
     p_ga = sub.add_parser("google-audio", help="Transcribe or analyze an audio file with Google Gemini 3.5 Transcribe / 3.8 Flash")
     p_ga.add_argument("audio", help="Path to audio file")
     p_ga.add_argument("--task", choices=["transcribe", "analyze"], default="analyze")
-    p_ga.add_argument("--prompt", default=None, help="Optional custom analysis prompt")
+    p_ga.add_argument("--prompt", default=None)
 
-    p_gm = sub.add_parser("google-music", help="Generate music loops or full tracks with Google Lyria (lyria-3-clip-preview / lyria-3.5)")
+    p_gm = sub.add_parser("google-music", help="Generate music loops or full tracks with Google Lyria")
     p_gm.add_argument("prompt", help="Music generation prompt")
     p_gm.add_argument("--model", default="lyria-3-clip-preview", choices=["lyria-3-clip-preview", "lyria-3.5"])
     p_gm.add_argument("--output", "-o", default=None)
@@ -333,7 +450,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_web = sub.add_parser("web", help="Launch the Gradio browser audio studio")
     p_web.add_argument("--host", default="127.0.0.1")
     p_web.add_argument("--port", type=int, default=7860)
-    p_web.add_argument("--share", action="store_true", help="Create a public Gradio share link")
+    p_web.add_argument("--share", action="store_true")
 
     return p
 
@@ -344,6 +461,9 @@ def main() -> int:
     handlers = {
         "devices": cmd_devices,
         "separate": cmd_separate,
+        "song-dna": cmd_song_dna,
+        "artist-lab": cmd_artist_lab,
+        "visualizer": cmd_visualizer,
         "batch": cmd_batch,
         "build-dataset": cmd_build_dataset,
         "remix": cmd_remix,
