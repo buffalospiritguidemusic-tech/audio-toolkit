@@ -334,6 +334,60 @@ def cmd_google_music(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_plugins(args: argparse.Namespace) -> int:
+    from modules.daw_bridge import (
+        LITE_MACRO_PRESETS,
+        apply_lite_macro_rack_dsp,
+        get_plugin_suite_status,
+        install_daw_plugins,
+        run_lite_quick_pipeline,
+    )
+
+    if args.install:
+        print("\n🔌 Compiling & Installing Multi-DAW Plugin Ecosystem (Bitwig, CLAP, VST3, Ableton, Logic, Pro Tools) …")
+        res = install_daw_plugins(compile_first=True)
+        for p in res["installed_plugins"]:
+            print(f"  ✅ [{p['format']:34s}] {p['name']:36s} -> {p['path']} ({p['size_kb']})")
+        print(f"\n📦 Multi-DAW Distributable Bundle: {res['zip_bundle']} ({res['zip_size_kb']} KB)")
+
+    if args.status or (not args.install and not args.lite_rack):
+        st = get_plugin_suite_status()
+        print("\n=== DAW Plugin Ecosystem Status ===")
+        for row in st["plugins"]:
+            badge = "✅ INSTALLED" if row["installed"] else "❌ MISSING"
+            print(f"  {badge:12s} | {row['format']:28s} | {row['plugin']}")
+            print(f"               Path: {row['path']} ({row['size']})")
+        if st.get("zip_bundle"):
+            print(f"\n  📦 Multi-DAW Bundle ZIP: {st['zip_bundle']}")
+
+    if args.lite_rack:
+        audio_path = Path(args.lite_rack).expanduser().resolve()
+        preset = LITE_MACRO_PRESETS.get(args.preset, LITE_MACRO_PRESETS["Tropical House Crossover"])
+        m = preset["macros"]
+        print(f"\n⚡ Running AudioToolkit Lite Edition 8-Macro Rack on: {audio_path.name} (Preset: {args.preset})")
+        res = run_lite_quick_pipeline(
+            audio_path=str(audio_path),
+            preset_name=args.preset,
+            vocal_focus=m["vocal_focus"],
+            inst_width=m["inst_width"],
+            drum_punch=m["drum_punch"],
+            bass_weight=m["bass_weight"],
+            dna_tilt=m["dna_tilt"],
+            crossover_pump=m["crossover_pump"],
+            voice_warmth=m["voice_warmth"],
+            master_gain=m["master_gain"],
+            isolate_vocals_2stem=args.split_vocals,
+        )
+        print(f"  🔊 Processed 8-Macro Master -> {res['processed_master']}")
+        if res.get("vocals_stem"):
+            print(f"  🎤 Isolated 2-Stem Vocals   -> {res['vocals_stem']}")
+        if res.get("instrumental_stem"):
+            print(f"  🎹 Isolated Instrumental    -> {res['instrumental_stem']}")
+        ana = res.get("analysis", {})
+        print(f"  ⚡ BPM: {ana.get('bpm')} | 🎵 Key: {ana.get('key')} ({ana.get('camelot_code')}) | 💎 Song DNA: {ana.get('song_dna', {}).get('dna_hex_signature')}")
+    return 0
+
+
 def cmd_web(args: argparse.Namespace) -> int:
     from web_app import launch
     launch(server_name=args.host, server_port=args.port, share=args.share)
@@ -447,6 +501,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_gm.add_argument("--model", default="lyria-3-clip-preview", choices=["lyria-3-clip-preview", "lyria-3.5"])
     p_gm.add_argument("--output", "-o", default=None)
 
+    p_plug = sub.add_parser(
+        "plugins",
+        help="Build, install, inspect, or run the DAW Plugin Suite (Bitwig Open API, CLAP 64-bit, VST3 64-bit, Ableton, Logic AU, Pro Tools AAX & 8-Macro Lite Rack)",
+    )
+    p_plug.add_argument("--install", action="store_true", help="Compile & install CLAP, VST3, and Bitwig Controller Extension to system folders")
+    p_plug.add_argument("--status", action="store_true", help="Show installation status of all DAW plugins")
+    p_plug.add_argument("--lite-rack", default=None, help="Process an audio file through the 8-Macro Lite Edition DSP Rack + Song DNA")
+    p_plug.add_argument("--preset", default="Tropical House Crossover", help="8-Macro preset name for --lite-rack")
+    p_plug.add_argument("--split-vocals", action="store_true", help="Also run fast 2-stem OpenVINO vocal isolation in Lite mode")
+
     p_web = sub.add_parser("web", help="Launch the Gradio browser audio studio")
     p_web.add_argument("--host", default="127.0.0.1")
     p_web.add_argument("--port", type=int, default=7860)
@@ -471,6 +535,7 @@ def main() -> int:
         "clone-voice": cmd_clone_voice,
         "google-audio": cmd_google_audio,
         "google-music": cmd_google_music,
+        "plugins": cmd_plugins,
         "web": cmd_web,
     }
     return handlers[args.command](args)

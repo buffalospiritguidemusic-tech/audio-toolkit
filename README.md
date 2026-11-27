@@ -42,13 +42,40 @@ A unified 8-tab Gradio Browser Studio and Python CLI for hardware-accelerated st
   - **Audio-Reactive Visuals**: Tracks FFT Kick (`30–120 Hz`), Bass (`120–400 Hz`), Highs (`3–14 kHz`), and 32-band EQ spectrum to drive skull scale, spirit-eye glow, medicine wheel / mandala rotation, scrolling perspective synth-grid, beat shockwave rings, starfield particles, and 32-band FFT spectrum equalizer bars.
   - **Instant PNG Frame Preview & Full H.264 + 320k AAC MP4 Video Rendering**.
 
+### 8. ⚡ Lite Edition (Main Modules & 8-Macro Performance Rack) (`modules/daw_bridge.py`)
+- Streamlined, low-CPU Lite Edition featuring the essential studio tools (**Prominent BPM/Key/Camelot Song DNA™**, **Fast 2-Stem OpenVINO Vocal/Instrumental Split**, **Quick Voice Personality Drop-In TTS**) and the **8-Macro Performance Rack**:
+  1. **Macro 1 — Vocal Stem Focus (`0–100%`)**: Mid-channel vocal band presence (`160 Hz – 4.2 kHz`)
+  2. **Macro 2 — Instrumental Stereo Width (`0–100%`)**: Mid/Side stereo imaging expansion
+  3. **Macro 3 — Drum Transient Punch (`0–100%`)**: Fast/slow dual-envelope differential transient shaper
+  4. **Macro 4 — Bass & Sub Weight (`0–100%`)**: `< 160 Hz` low-end sub foundation boost/cut
+  5. **Macro 5 — Song DNA Spectral Tilt (`0–100%`)**: Dark-to-Bright harmonic spectral tilt
+  6. **Macro 6 — Genre-Crossover Sidechain Pump (`0–100%`)**: Host BPM-synced 4/4 rhythmic ducking envelope
+  7. **Macro 7 — Voice Clone Formant Warmth (`0–100%`)**: Soft tube harmonic saturation
+  8. **Macro 8 — Master Output Gain (`0–100%`)**: Output drive + transparent soft limiter
+
+### 9. 🔌 Multi-DAW Native Plugin Ecosystem (`plugins/`, `modules/daw_bridge.py`)
+- **Bitwig Studio 6.1 Open Controller API Extension** (`plugins/bitwig/AudioToolkitStudio.control.js`): Native Bitwig Controller API v18 script with real-time BPM/transport/track observers, UDP bridge sync (`127.0.0.1:7862`), Full vs. Lite edition selector, 4 studio action triggers, and 8 hardware/UI Remote Control Macros.
+- **Native 64-Bit CLAP Plugins (Preferred for Bitwig Studio)** (`plugins/clap/audiotoolkit_clap.cpp`):
+  - `AudioToolkitStudio.clap` (Full Studio Edition) & `AudioToolkitStudio_Lite.clap` (8-Macro Lite Edition) installed to `~/.clap/`.
+- **Native 64-Bit VST3 Plugins** (`plugins/vst3/audiotoolkit_vst3.cpp`):
+  - `AudioToolkitStudio.vst3` (Full Studio Edition) & `AudioToolkitStudio_Lite.vst3` (8-Macro Lite Edition) installed to `~/.vst3/`.
+- **Ableton Live 11/12 Control Surface Script** (`plugins/ableton/AudioToolkitRemote/__init__.py`): Ableton Remote Script for Blue-Hand 8-Macro rack control and UDP Song DNA bridge.
+- **Apple Logic Pro Audio Unit & Scripter Smart Controls** (`plugins/logic_au/AudioToolkit_LogicScripter.pst.js` + `plugins/CMakeLists.txt`).
+- **Avid Pro Tools AAX Native 64-Bit** (`plugins/protools_aax/audiotoolkit_aax_descriptor.cpp` + `plugins/CMakeLists.txt`): 64-bit AAX descriptor (`ATKS` Full / `ATKL` Lite, Manufacturer `BSGM`) with 8-encoder EuCon / S6 page tables.
+
 ---
 
 ## 🚀 Quickstart & CLI Commands
 
 ```bash
-# Launch the 8-Tab Gradio Web Studio (http://127.0.0.1:7860)
+# Launch the 10-Tab Gradio Web Studio (http://127.0.0.1:7860)
 .venv/bin/python cli.py web
+
+# Compile & install all DAW plugins (CLAP 64-bit, VST3 64-bit, Bitwig Controller Script + Multi-DAW ZIP)
+.venv/bin/python cli.py plugins --install --status
+
+# Process any track through the 8-Macro Lite Edition DSP Rack + Song DNA
+.venv/bin/python cli.py plugins --lite-rack song.wav --preset "Tropical House Crossover"
 
 # Run Premium Song DNA™, Harmonic/Melodic Analysis & 4-Panel Spectrograph Suite
 .venv/bin/python cli.py song-dna song.mp3

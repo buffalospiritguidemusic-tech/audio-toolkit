@@ -76,6 +76,13 @@ from modules.video_visualizer import (
     render_visualizer_frame_preview,
     render_visualizer_video,
 )
+from modules.daw_bridge import (
+    LITE_MACRO_PRESETS,
+    apply_lite_macro_rack_dsp,
+    get_plugin_suite_status,
+    install_daw_plugins,
+    run_lite_quick_pipeline,
+)
 
 MODE_MAP = {
     "Vocal / Acapella Isolation (2-Stem: Vocals + Instrumental)": "vocals",
@@ -758,7 +765,103 @@ def get_system_status_json() -> str:
     info["custom_google_voices"] = list(load_saved_google_voices().keys())
     info["curated_music_datasets"] = list(list_curated_datasets().keys())
     info["gemini_api_key_configured"] = bool(GEMINI_API_KEY)
+    info["daw_plugin_suite"] = get_plugin_suite_status()
     return json.dumps(info, indent=2)
+
+
+# ── Tab 8 & 9: Lite Edition 8-Macro Rack & Multi-DAW Plugin Suite Handlers ────
+
+def load_lite_macro_preset_ui(preset_name: str):
+    p = LITE_MACRO_PRESETS.get(preset_name, LITE_MACRO_PRESETS["Balanced Studio Default"])
+    m = p["macros"]
+    desc = f"**🎛️ Active Macro Preset:** `{preset_name}` — _{p['description']}_"
+    return (
+        m["vocal_focus"],
+        m["inst_width"],
+        m["drum_punch"],
+        m["bass_weight"],
+        m["dna_tilt"],
+        m["crossover_pump"],
+        m["voice_warmth"],
+        m["master_gain"],
+        desc,
+    )
+
+
+def run_lite_edition_pipeline_ui(
+    audio_file: Optional[str],
+    preset_name: str,
+    m1_vocal: float,
+    m2_width: float,
+    m3_punch: float,
+    m4_bass: float,
+    m5_tilt: float,
+    m6_pump: float,
+    m7_warmth: float,
+    m8_gain: float,
+    split_2stem: bool,
+    progress=gr.Progress(),
+):
+    if not audio_file:
+        raise gr.Error("Please upload an audio track to process through the Lite 8-Macro Rack.")
+
+    progress(0.15, desc="Analyzing Prominent BPM, Key, Camelot & Song DNA™ …")
+    res = run_lite_quick_pipeline(
+        audio_path=audio_file,
+        preset_name=preset_name,
+        vocal_focus=float(m1_vocal),
+        inst_width=float(m2_width),
+        drum_punch=float(m3_punch),
+        bass_weight=float(m4_bass),
+        dna_tilt=float(m5_tilt),
+        crossover_pump=float(m6_pump),
+        voice_warmth=float(m7_warmth),
+        master_gain=float(m8_gain),
+        isolate_vocals_2stem=bool(split_2stem),
+    )
+    meta = res["analysis"]
+    banner_html = format_prominent_bpm_key_banner(meta, is_premium=True)
+    rm = res["rack_metrics"]
+    report_md = (
+        f"### ⚡ Lite Edition 8-Macro DSP Rack Complete\n"
+        f"- **Preset:** `{preset_name}` · **Peak:** `{rm['peak_dbfs']} dBFS` · **RMS:** `{rm['rms_dbfs']} dBFS` (`{rm['delta_rms_db']:+.2f} dB` delta)\n"
+        f"- **Macro 1 (Vocal Focus):** `{m1_vocal:.0f}%` · **Macro 2 (Inst Width):** `{m2_width:.0f}%` · **Macro 3 (Drum Punch):** `{m3_punch:.0f}%` · **Macro 4 (Bass Weight):** `{m4_bass:.0f}%`\n"
+        f"- **Macro 5 (DNA Tilt):** `{m5_tilt:.0f}%` · **Macro 6 (Sidechain Pump):** `{m6_pump:.0f}%` · **Macro 7 (Voice Warmth):** `{m7_warmth:.0f}%` · **Macro 8 (Master Gain):** `{m8_gain:.0f}%`\n"
+        f"- **Output File:** `{res['processed_master']}`"
+    )
+    return (
+        banner_html,
+        res["processed_master"],
+        res.get("vocals_stem"),
+        res.get("instrumental_stem"),
+        report_md,
+    )
+
+
+def format_plugin_status_markdown(st: dict) -> str:
+    lines = [
+        "### 🔌 Multi-DAW Plugin Suite Readiness Matrix",
+        "| Status | Format | Plugin / Target | Installed Path | Size | DAW Activation |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- |",
+    ]
+    for r in st.get("plugins", []):
+        badge = "✅ **Ready**" if r["installed"] else "⚠️ **Not Installed**"
+        lines.append(
+            f"| {badge} | `{r['format']}` | **{r['plugin']}** | `{r['path']}` | `{r['size']}` | {r['daw_instructions']} |"
+        )
+    return "\n".join(lines)
+
+
+def run_install_daw_plugins_ui(progress=gr.Progress()):
+    progress(0.2, desc="Compiling 64-bit CLAP & VST3 binaries (Full & Lite) + Installing Bitwig / Ableton / Logic / Pro Tools targets …")
+    install_res = install_daw_plugins(compile_first=True)
+    st = get_plugin_suite_status()
+    md = format_plugin_status_markdown(st)
+    summary = (
+        f"### ✅ Installed {install_res['installed_count']} DAW Plugin Targets & Created Multi-DAW Bundle (`{install_res['zip_size_kb']} KB`)\n\n"
+        + md
+    )
+    return summary, install_res.get("zip_bundle")
 
 
 # ── Build Gradio Studio UI ────────────────────────────────────────────────────
@@ -1307,10 +1410,162 @@ def build_demo() -> gr.Blocks:
                 )
 
             # ══════════════════════════════════════════════════════════════════
-            # TAB 8: OPENVINO RUNTIME & DEVICE INFO
+            # TAB 8: LITE EDITION (8-MACRO PERFORMANCE RACK & ESSENTIAL TOOLS)
             # ══════════════════════════════════════════════════════════════════
-            with gr.Tab("⚡ 8. OpenVINO & Studio Status", id="tab_status"):
-                sys_json = gr.Code(value=get_system_status_json, language="json", label="OpenVINO, Datasets & Voice Registry Status")
+            with gr.Tab("⚡ 8. Lite Edition (8-Macro Rack)", id="tab_lite"):
+                gr.Markdown(
+                    "### ⚡ Audio Toolkit Studio — Lite Edition (Main Modules & 8-Macro Performance Rack)\n"
+                    "Mirrors the exact zero-latency DSP architecture of **`AudioToolkitStudio_Lite.clap`** and **`AudioToolkitStudio_Lite.vst3`**: "
+                    "**Prominent BPM/Key/Camelot Song DNA™**, **Fast 2-Stem OpenVINO Vocal/Instrumental Isolation**, **Quick Voice Personality TTS**, "
+                    "and the **8-Macro Performance Rack** mapped directly to Bitwig Studio Remote Controls, Ableton Live 8-Macro Racks, Logic Pro Smart Controls, and Pro Tools AAX Page Tables."
+                )
+                lite_banner_out = gr.HTML(
+                    value="<div style='background:#090d16;border:1px dashed #38bdf8;border-radius:10px;padding:12px;text-align:center;color:#94a3b8;font-size:13px;'>⚡ Load a track and run the <b>8-Macro Lite Rack</b> to display Prominent BPM, Key, Camelot Wheel & Song DNA™ + audition the 8 plugin macros.</div>"
+                )
+                with gr.Row():
+                    with gr.Column(scale=1):
+                        lite_audio_in = gr.Audio(label="Upload Track or Stem for Lite 8-Macro Processing", type="filepath")
+                        lite_preset_dd = gr.Dropdown(
+                            label="🎛️ 8-Macro Performance Preset",
+                            choices=list(LITE_MACRO_PRESETS.keys()),
+                            value="Tropical House Crossover",
+                        )
+                        lite_preset_desc = gr.Markdown(
+                            value=f"**🎛️ Active Macro Preset:** `Tropical House Crossover` — _{LITE_MACRO_PRESETS['Tropical House Crossover']['description']}_"
+                        )
+                        gr.Markdown("#### 🎚️ The 8 Plugin Macros (Identical to Bitwig / CLAP / VST3 / Ableton / Logic / Pro Tools)")
+                        with gr.Row():
+                            m1_vocal_in = gr.Slider(label="Macro 1: Vocal Stem Focus (%)", minimum=0, maximum=100, step=1, value=64)
+                            m2_width_in = gr.Slider(label="Macro 2: Instrumental Width (%)", minimum=0, maximum=100, step=1, value=78)
+                        with gr.Row():
+                            m3_punch_in = gr.Slider(label="Macro 3: Drum Transient Punch (%)", minimum=0, maximum=100, step=1, value=62)
+                            m4_bass_in = gr.Slider(label="Macro 4: Bass & Sub Weight (%)", minimum=0, maximum=100, step=1, value=58)
+                        with gr.Row():
+                            m5_tilt_in = gr.Slider(label="Macro 5: Song DNA Spectral Tilt (%)", minimum=0, maximum=100, step=1, value=65)
+                            m6_pump_in = gr.Slider(label="Macro 6: Crossover Sidechain Pump (%)", minimum=0, maximum=100, step=1, value=45)
+                        with gr.Row():
+                            m7_warmth_in = gr.Slider(label="Macro 7: Voice Clone Formant Warmth (%)", minimum=0, maximum=100, step=1, value=32)
+                            m8_gain_in = gr.Slider(label="Macro 8: Master Output Gain (%)", minimum=0, maximum=100, step=1, value=54)
+
+                        lite_split_in = gr.Checkbox(
+                            label="🎤 Also Run Fast 2-Stem OpenVINO Vocal / Instrumental Split",
+                            value=False,
+                        )
+                        lite_run_btn = gr.Button("⚡ Process Audio Through 8-Macro Lite Rack + Extract Song DNA™", variant="primary", size="lg")
+
+                    with gr.Column(scale=1):
+                        lite_master_out = gr.Audio(label="🔊 8-Macro Processed Master Output (24-bit WAV)", type="filepath")
+                        lite_vocals_out = gr.Audio(label="🎤 Lite 2-Stem Isolated Vocals (if enabled)", type="filepath")
+                        lite_inst_out = gr.Audio(label="🎹 Lite 2-Stem Isolated Instrumental (if enabled)", type="filepath")
+                        lite_report_out = gr.Markdown("_Adjust the 8 macros or pick a preset and click **Process Audio**._")
+
+                        with gr.Accordion("🗣️ Quick Lite Voice Personality TTS Drop-In Generator", open=True):
+                            lite_tts_persona = gr.Dropdown(
+                                label="Quick Personality Voice",
+                                choices=initial_personalities,
+                                value=default_personality,
+                            )
+                            lite_tts_text = gr.Textbox(
+                                label="Producer Tag / Vocal Drop Line",
+                                value="Buffalo Spirit Guide inside the mix.",
+                            )
+                            lite_tts_btn = gr.Button("🎙️ Generate Quick Vocal Drop", variant="secondary")
+                            lite_tts_out = gr.Audio(label="🔊 Vocal Drop WAV (Drag directly into Bitwig / Ableton / Logic / Pro Tools)", type="filepath")
+
+                lite_preset_dd.change(
+                    fn=load_lite_macro_preset_ui,
+                    inputs=[lite_preset_dd],
+                    outputs=[
+                        m1_vocal_in,
+                        m2_width_in,
+                        m3_punch_in,
+                        m4_bass_in,
+                        m5_tilt_in,
+                        m6_pump_in,
+                        m7_warmth_in,
+                        m8_gain_in,
+                        lite_preset_desc,
+                    ],
+                )
+                lite_run_btn.click(
+                    fn=run_lite_edition_pipeline_ui,
+                    inputs=[
+                        lite_audio_in,
+                        lite_preset_dd,
+                        m1_vocal_in,
+                        m2_width_in,
+                        m3_punch_in,
+                        m4_bass_in,
+                        m5_tilt_in,
+                        m6_pump_in,
+                        m7_warmth_in,
+                        m8_gain_in,
+                        lite_split_in,
+                    ],
+                    outputs=[lite_banner_out, lite_master_out, lite_vocals_out, lite_inst_out, lite_report_out],
+                )
+                lite_tts_btn.click(
+                    fn=lambda txt, p: str(synthesize_hf_tts(text=txt, personality=p)),
+                    inputs=[lite_tts_text, lite_tts_persona],
+                    outputs=[lite_tts_out],
+                )
+
+            # ══════════════════════════════════════════════════════════════════
+            # TAB 9: MULTI-DAW PLUGIN SUITE (BITWIG / CLAP / VST3 / ABLETON / LOGIC / PRO TOOLS)
+            # ══════════════════════════════════════════════════════════════════
+            with gr.Tab("🔌 9. DAW Plugin Suite (Bitwig / CLAP / VST3)", id="tab_plugins"):
+                gr.Markdown(
+                    "### 🔌 Multi-DAW Native Plugin Ecosystem (Full Studio & 8-Macro Lite Editions)\n"
+                    "Includes native 64-bit **CLAP** (`AudioToolkitStudio.clap` & `AudioToolkitStudio_Lite.clap`), "
+                    "64-bit **VST3** (`AudioToolkitStudio.vst3` & `AudioToolkitStudio_Lite.vst3`), "
+                    "**Bitwig Studio 6.1 Open Controller API Extension** (`AudioToolkitStudio.control.js`), "
+                    "**Ableton Live 11/12 Control Surface Script** (`AudioToolkitRemote`), "
+                    "**Logic Pro AU / Scripter 8-Macro Smart Controls Preset**, and "
+                    "**Avid Pro Tools 64-Bit AAX Native Target**."
+                )
+                with gr.Row():
+                    plug_install_btn = gr.Button(
+                        "🔌 1-Click Compile & Install Plugins to System (~/.clap, ~/.vst3, ~/Bitwig Studio/Controller Scripts)",
+                        variant="primary",
+                        size="lg",
+                    )
+                    plug_refresh_btn = gr.Button("🔄 Refresh Plugin Installation Matrix", variant="secondary")
+
+                plug_status_md = gr.Markdown(value=lambda: format_plugin_status_markdown(get_plugin_suite_status()))
+                plug_zip_out = gr.File(
+                    label="📦 Download Complete Multi-DAW Plugin Suite Bundle (.zip — CLAP, VST3, Bitwig, Ableton, Logic Pro, Pro Tools)",
+                    value=lambda: get_plugin_suite_status().get("zip_bundle"),
+                )
+
+                with gr.Accordion("📘 Quick Setup Guide for Bitwig Studio 6.1, Ableton Live, Logic Pro & Avid Pro Tools", open=True):
+                    gr.Markdown(
+                        "1. **Bitwig Studio 6.1 (CLAP + Open Controller API)**:\n"
+                        "   - **CLAP & VST3 Plugins**: Installed directly into `~/.clap/` and `~/.vst3/`. In Bitwig Browser → **Devices**, search **`Audio Toolkit Studio`** (Full) or **`Audio Toolkit Studio Lite`** (8-Macro Edition).\n"
+                        "   - **Bitwig Open Controller API Script**: Installed to `~/Bitwig Studio/Controller Scripts/AudioToolkitStudio/AudioToolkitStudio.control.js`. Open **Bitwig Settings → Controllers → + Add Controller → Buffalo Spirit Guide → Audio Toolkit Studio & Lite Bridge** for bi-directional tempo/transport sync, 8 remote control macros, and studio action triggers.\n"
+                        "2. **Ableton Live 11 / 12 (VST3 + Control Surface Remote Script)**:\n"
+                        "   - Load **`AudioToolkitStudio.vst3`** or **`AudioToolkitStudio_Lite.vst3`** from your VST3 plug-in folder, and copy `plugins/ableton/AudioToolkitRemote` into your Ableton `User Library/Remote Scripts/` folder to bind Blue-Hand 8-Macro rack control.\n"
+                        "3. **Apple Logic Pro (Audio Unit + Logic Scripter Smart Controls)**:\n"
+                        "   - Load `plugins/logic_au/AudioToolkit_LogicScripter.pst.js` into Logic Pro's **Scripter** MIDI FX plug-in (or build the native `.component` AU via `plugins/CMakeLists.txt`) to map Logic's 8 Smart Controls directly to the 8 Audio Toolkit Macros.\n"
+                        "4. **Avid Pro Tools (AAX Native 64-Bit)**:\n"
+                        "   - Uses `plugins/protools_aax/audiotoolkit_aax_descriptor.cpp` (`ATKS` Full / `ATKL` Lite, Manufacturer `BSGM`) and `plugins/CMakeLists.txt` with the Avid AAX SDK to build 64-bit `.aaxplugin` bundles with EuCon / S1 / S4 / S6 8-encoder control surface page tables."
+                    )
+
+                plug_install_btn.click(
+                    fn=run_install_daw_plugins_ui,
+                    inputs=[],
+                    outputs=[plug_status_md, plug_zip_out],
+                )
+                plug_refresh_btn.click(
+                    fn=lambda: format_plugin_status_markdown(get_plugin_suite_status()),
+                    inputs=[],
+                    outputs=[plug_status_md],
+                )
+
+            # ══════════════════════════════════════════════════════════════════
+            # TAB 10: OPENVINO RUNTIME & DEVICE INFO
+            # ══════════════════════════════════════════════════════════════════
+            with gr.Tab("⚙️ 10. OpenVINO & Studio Status", id="tab_status"):
+                sys_json = gr.Code(value=get_system_status_json, language="json", label="OpenVINO, DAW Plugins, Datasets & Voice Registry Status")
                 refresh_btn = gr.Button("🔄 Refresh Status")
                 refresh_btn.click(fn=get_system_status_json, outputs=sys_json)
 
